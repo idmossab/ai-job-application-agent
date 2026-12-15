@@ -1,0 +1,46 @@
+# Local n8n for the AI Job Application Agent. UI: http://localhost:5678
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:?set in .env}
+    container_name: ai-job-agent-n8n
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678" # localhost only, never on the LAN
+    environment:
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?set in .env}
+      - GENERIC_TIMEZONE=${TZ}
+      - TZ=${TZ}
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      - N8N_RESTRICT_FILE_ACCESS_TO=/files
+      - N8N_DIAGNOSTICS_ENABLED=false
+    volumes:
+      - n8n_data:/home/node/.n8n # workflows, credentials, SQLite DB
+      - ./local-files:/files
+
+  # Read-only API over career-ops for n8n: http://career-ops-bridge:3000 (no host port).
+  career-ops-bridge:
+    image: node:${BRIDGE_NODE_VERSION:-22-alpine}
+    container_name: ai-job-agent-bridge
+    restart: unless-stopped
+    user: "node"
+    working_dir: /app
+    command: ["node", "server.mjs"]
+    expose:
+      - "3000"
+    environment:
+      - PORT=3000
+      - CAREER_OPS_DIR=/career-ops
+      - EXPOSED_FILES=VERSION
+      - TZ=${TZ}
+    volumes:
+      - ./bridge:/app:ro
+      # Only the career-ops files listed in EXPOSED_FILES, each mounted read-only.
+      - ${CAREER_OPS_DIR:?set in .env}/VERSION:/career-ops/VERSION:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+
+volumes:
+  n8n_data:
+    name: ai-job-agent-n8n-data

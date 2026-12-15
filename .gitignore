@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+local-files/*
+!local-files/.gitkeep
+# Google/OAuth credentials and keys, should they ever land in the repo
+*credentials*.json
+client_secret*.json
+*token*.json
+*.pem
+*.key

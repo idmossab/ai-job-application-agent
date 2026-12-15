@@ -1,0 +1,38 @@
+[
+  {
+    "id": "TEST-001",
+    "company": "Example Analytics GmbH (fictional)",
+    "title": "Marketing Automation Specialist (m/w/d)",
+    "location": "Berlin",
+    "country": "Germany",
+    "url": "https://example.com/jobs/test-001",
+    "language": "DE",
+    "remote": "hybrid",
+    "postedDate": "2026-12-01",
+    "description": "Fictional test posting. Build and run e-mail campaigns and CRM automations."
+  },
+  {
+    "id": "TEST-002",
+    "company": "Sample Commerce AG (fictional)",
+    "title": "CRM Manager",
+    "location": "Hamburg",
+    "country": "Germany",
+    "url": "https://example.com/jobs/test-002",
+    "language": "EN",
+    "remote": "onsite",
+    "postedDate": "2026-12-05",
+    "description": "Fictional test posting. Own customer lifecycle programs and segmentation."
+  },
+  {
+    "id": "TEST-003",
+    "company": "Demo Software SE (fictional)",
+    "title": "Email Deliverability Consultant",
+    "location": "Remote",
+    "country": "Germany",
+    "url": "https://example.com/jobs/test-003",
+    "language": "EN",
+    "remote": "remote",
+    "postedDate": "2026-12-10",
+    "description": "Fictional test posting. Advise clients on sender reputation and inbox placement."
+  }
+]
