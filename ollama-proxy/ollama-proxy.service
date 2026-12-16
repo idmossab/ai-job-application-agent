@@ -1,0 +1,19 @@
+# systemd user unit. Install: see README "Ollama". %h = your home directory.
+[Unit]
+Description=Restricted relay from the n8n Docker network to host Ollama
+After=network-online.target docker.service
+
+[Service]
+# Reads OLLAMA_* / N8N_OLLAMA_IP from the project .env.
+EnvironmentFile=%h/Desktop/ai-job-application-agent/.env
+ExecStart=/usr/bin/python3 -I %h/Desktop/ai-job-application-agent/ollama-proxy/ollama_proxy.py
+# The gateway IP exists only once Docker has created the network: retry until then.
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=default.target

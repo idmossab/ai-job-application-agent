@@ -13,6 +13,14 @@ services:
       - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
       - N8N_RESTRICT_FILE_ACCESS_TO=/files
       - N8N_DIAGNOSTICS_ENABLED=false
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:?set in .env}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:?set in .env}
+    networks:
+      default:
+      ollama:
+        ipv4_address: ${N8N_OLLAMA_IP:?set in .env} # the only client the host relay accepts
+    extra_hosts:
+      - "ollama-proxy:${OLLAMA_GATEWAY:?set in .env}" # host relay, see ollama-proxy/
     volumes:
       - n8n_data:/home/node/.n8n # workflows, credentials, SQLite DB
       - ./local-files:/files
@@ -40,6 +48,15 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
+
+networks:
+  # n8n-only network; its gateway is where the host-side ollama-proxy listens.
+  ollama:
+    name: ai-job-agent-ollama
+    ipam:
+      config:
+        - subnet: ${OLLAMA_SUBNET:?set in .env}
+          gateway: ${OLLAMA_GATEWAY}
 
 volumes:
   n8n_data:

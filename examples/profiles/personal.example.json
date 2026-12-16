@@ -1,0 +1,13 @@
+{
+  "meta": { "schema": "personal/v1", "status": "approved" },
+  "name": "Jane Example",
+  "contact": { "source": "cvs/<profile-id>.pdf", "city": "Example City", "email": "jane@example.com", "phone": "+00 000 000 000", "linkedin": "", "github": "", "portfolio": "" },
+  "languages": {
+    "internal_only": "CEFR levels are for internal matching. Never mention them in emails or cover letters unless explicitly requested.",
+    "de": { "level": "B1", "basis": "self-assessed" },
+    "en": { "level": "B2", "basis": "self-assessed" }
+  },
+  "location": { "current_country": "Exampleland", "target_country": "Germany", "open_to_relocation": true },
+  "work_authorization": "unknown",
+  "visa_status": "unknown"
+}

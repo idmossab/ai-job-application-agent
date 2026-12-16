@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "schema": "cv-profile/v1",
+    "profile_id": "<profile-id, same as cvs/<profile-id>.pdf>",
+    "source_cv": "cvs/<profile-id>.pdf",
+    "cv_sha256": "<sha256 of the PDF>",
+    "cv_language": "de",
+    "generated_by": "claude",
+    "generated_at": "YYYY-MM-DD",
+    "status": "pending_review | approved | needs_regeneration"
+  },
+  "headline": "",
+  "summary": "",
+  "employment": [{ "employer": "Example GmbH", "city": "", "title": "", "start": "YYYY-MM", "end": "YYYY-MM or null", "duties": [] }],
+  "self_employment": [],
+  "internships": [],
+  "personal_projects": [],
+  "education": [{ "institution": "", "start": "YYYY", "end": "YYYY or null", "program": "", "uncertain": ["anything the CV does not state"] }],
+  "certifications": [],
+  "skills": { "<group>": [] },
+  "tools": [],
+  "gaps_not_in_cv": [],
+  "job_categories": [{ "category": "", "fit": "strong | partial", "reason": "" }]
+}
