@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">
+<title>{{DOC_TITLE}}</title>
+<style>
+  {{FONT_FACES}}
+  :root { --accent: {{ACCENT}}; --text: #1d1d1f; --muted: #5f6368; }
+  @page { size: A4; margin: 0; }
+  * { margin: 0; padding: 0; box-sizing: border-box;
+      /* Keep "fi"/"fl" as plain letters so extracted PDF text stays searchable. */
+      font-variant-ligatures: none; font-feature-settings: "liga" 0, "clig" 0; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { width: 210mm; padding: 18mm 20mm 16mm 25mm; background: #fff; color: var(--text);
+         font-family: "Letter Sans", "DejaVu Sans", Arial, sans-serif; font-size: 10.4pt; line-height: 1.5;
+         overflow-wrap: anywhere; }
+  header { padding-bottom: 5mm; border-bottom: 0.8pt solid var(--accent); margin-bottom: 9mm; }
+  .name { font-size: 21pt; font-weight: 700; color: var(--accent); letter-spacing: -0.2pt; line-height: 1.15; }
+  .contact { margin-top: 2mm; font-size: 8.8pt; color: var(--muted); }
+  .contact span + span::before { content: "·"; margin: 0 5pt; color: var(--accent); }
+  .recipient { min-height: 22mm; font-size: 10pt; line-height: 1.4; }
+  .recipient .company { font-weight: 600; }
+  .dateline { text-align: right; margin: 6mm 0 7mm; font-size: 10pt; }
+  .subject { font-weight: 700; font-size: 11pt; margin-bottom: 1mm; }
+  .reference { font-size: 9pt; color: var(--muted); }
+  .greeting { margin-top: 6mm; margin-bottom: 3mm; }
+  .body p { margin-bottom: 3mm; text-align: left; hyphens: manual; }
+  .closing { margin-top: 5mm; }
+  .signature { margin-top: 9mm; font-weight: 600; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="name">{{NAME}}</div>
+    <div class="contact">{{CONTACT}}</div>
+  </header>
+  <div class="recipient">{{RECIPIENT}}</div>
+  <div class="dateline">{{DATELINE}}</div>
+  <div class="subject">{{SUBJECT}}</div>
+  {{REFERENCE}}
+  <p class="greeting">{{GREETING}}</p>
+  <div class="body">{{BODY}}</div>
+  <p class="closing">{{CLOSING}}</p>
+  <p class="signature">{{NAME}}</p>
+</body>
+</html>
