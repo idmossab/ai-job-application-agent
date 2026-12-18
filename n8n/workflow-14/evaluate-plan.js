@@ -252,7 +252,16 @@ function decide(a, ctx) {
   if (!cfg.human_document_review_required) r.document_review_status = 'NOT_REQUIRED';
   else if (!da) r.document_review_status = 'PENDING_HUMAN_REVIEW';
   else if (da.application_id === id && da.version === ver && da.decision === 'APPROVED' && ISO_UTC.test(String(da.reviewed_at || '')) &&
-    docSet(md).every(n => f[n] && da.documents_sha256 && da.documents_sha256[n] === f[n].sha256)) r.document_review_status = 'APPROVED';
+    docSet(md).every(n => f[n] && da.documents_sha256 && da.documents_sha256[n] === f[n].sha256)) {
+    // The approval file alone is not enough: the current Document Review row (Workflow 14) must still be a matching Approve.
+    const dr = ctx.docReview.get(id);
+    if (dr && String(dr['Review Decision'] || '').trim() === 'Approve' && String(dr['Document Version'] || '') === ver && String(dr['Decision Date'] || '') === String(da.reviewed_at))
+      r.document_review_status = 'APPROVED';
+    else {
+      r.document_review_status = 'NOT_APPROVED_IN_SHEET';
+      r.warnings.push('document-approval.json exists but the Document Review row is ' + (dr ? 'not a matching Approve (decision ' + (dr['Review Decision'] || 'empty') + ', version ' + (dr['Document Version'] || '?') + ')' : 'missing') + '; not deliverable');
+    }
+  }
   else { r.document_review_status = 'INVALID'; manual.push('document-approval.json does not match the current documents'); }
 
   r.route = reject.length ? 'REJECTED' : manual.length ? 'MANUAL_REVIEW' : route;
@@ -262,7 +271,7 @@ function decide(a, ctx) {
   r.delivery_ready = !!r.delivery && ['APPROVED', 'NOT_REQUIRED'].includes(r.document_review_status);
   if (r.route === ROUTE_PORTAL || r.route === ROUTE_EMAIL) r.next_action = r.delivery_ready
     ? (r.route === ROUTE_EMAIL ? 'Ready for a Gmail draft (not enabled in this version)' : 'Submit manually on the portal with the listed documents')
-    : 'Review the documents, then add document-approval.json';
+    : (r.document_review_status === 'NOT_APPROVED_IN_SHEET' ? 'Approve the documents again in the Document Review tab (Workflow 14)' : 'Review and approve the documents in the Document Review tab (Workflow 14)');
   else r.next_action = r.route === 'MANUAL_REVIEW' ? 'Resolve the listed reasons manually' : 'No action';
   return r;
 }
@@ -323,7 +332,7 @@ function reviewDocs(workerFiles, appFiles, d) {
   const ctx = { root: d.root, seen: new Set(), ledger: new Set(), revoked: new Map(d.revocations.map(v => [v.application_id, v])),
     reviewRows: new Map(d.reviewRows.filter(x => x['Application ID'] && !String(x['Application ID']).startsWith('AUDIT|')).map(x => [String(x['Application ID']), x])),
     appRows: new Map(d.appRows.filter(x => x['Application ID']).map(x => [String(x['Application ID']), x])),
-    blocked: new Set(d.blocklist.map(v => String(v).trim().toLowerCase()).filter(Boolean)), cvByProfile: new Map(d.cvs) };
+    blocked: new Set(d.blocklist.map(v => String(v).trim().toLowerCase()).filter(Boolean)), cvByProfile: new Map(d.cvs), docReview: new Map() };
   const docs = [];
   for (const a of candidates(workerFiles, appFiles, d.root)) {
     const r = decide(a, ctx);
@@ -503,7 +512,8 @@ return [{ json: { workerFiles, appFiles: C.flatMap(c => c.files), d: { root: ROO
     const a = candidates(fx.workerFiles, fx.appFiles, d.root).find(c => c.job.application_id === 'APP-SYNS08');
     a.files = Object.assign({}, a.files, { 'document-approval.json': { name: 'document-approval.json', json: w8.json } });
     cfg.human_document_review_required = true;
-    const ctx2 = { root: d.root, seen: new Set(), ledger: new Set(), revoked: new Map(), reviewRows: new Map(d.reviewRows.map(x => [x['Application ID'], x])), appRows: new Map(), blocked: new Set(), cvByProfile: new Map(d.cvs) };
+    const ctx2 = { root: d.root, seen: new Set(), ledger: new Set(), revoked: new Map(), reviewRows: new Map(d.reviewRows.map(x => [x['Application ID'], x])), appRows: new Map(), blocked: new Set(), cvByProfile: new Map(d.cvs),
+      docReview: new Map(after.map(x => [x['Application ID'], x])) }; // the Document Review sheet as synced: Workflow 12 also requires a matching Approve row
     const r = decide(a, ctx2);
     cfg.human_document_review_required = false;
     crossCheck = { route: r.route, document_review_status: r.document_review_status, delivery_ready: r.delivery_ready };

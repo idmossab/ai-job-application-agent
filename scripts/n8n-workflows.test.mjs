@@ -35,6 +35,9 @@ for (const name of ['sha256', 'clean', 'reviewFingerprint', 'approvalFingerprint
   assert.ok(copies.length, name);
   for (const [where, s] of copies) assert.equal(fn(s, name), fn(copies[0][1], name), `${name} differs in ${where}`);
 }
+// WF14 validates with WF12's decide() (incl. the Document Review row check in its cross-check): the copies must not drift.
+const seg = s => s.slice(s.indexOf('const REQUIRED = '), s.indexOf('\nfunction run('));
+assert.equal(seg(code('14', 'Evaluate & Plan')), seg(code('12', 'Evaluate & Route')), 'WF14 decide() copy differs from WF12');
 const contract = readFileSync(new URL('./approval-contract.mjs', import.meta.url), 'utf8');
 for (const name of ['clean', 'reviewFingerprint', 'approvalFingerprint']) assert.equal(fn(files.find(([, s]) => s.includes(`function ${name}(`))[1], name), fn(contract, name).replace(/^export /, ''), name);
 
