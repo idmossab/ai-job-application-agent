@@ -300,7 +300,10 @@ export async function verifyJob(job, { fetchPage, confirm = null, sitemap = null
   if (!rec.seeds.length) { rec.notes.push('no official employer link available; nothing guessed'); return rec; }
   if (blockedHosts.size) rec.notes.push(`access restricted or disallowed: ${[...blockedHosts].join(', ')}`);
   const refused = rec.fetch_log.some((f) => [401, 403, 429].includes(f.status) || f.reason === 'robots_disallowed');
-  if (!best) { rec.status = rec.fetch_log.some((f) => f.ok) ? 'NOT_FOUND' : refused ? 'BLOCKED' : 'UNREACHABLE'; rec.notes.push(`vacancy not found in ${fetched} page(s)`); return rec; }
+  if (!best) {
+    rec.status = rec.fetch_log.some((f) => f.ok) ? 'NOT_FOUND' : refused ? 'BLOCKED' : 'UNREACHABLE'; rec.notes.push(`vacancy not found in ${fetched} page(s)`);
+    return postingRoute(job, rec, ctoks, now) || rec;
+  }
 
   rec.status = best.m.level;
   rec.discovered_via = best.source;
@@ -327,6 +330,32 @@ export async function verifyJob(job, { fetchPage, confirm = null, sitemap = null
   return rec;
 }
 const rank = (m) => (m.level === 'VERIFIED' ? 2 : 1) + m.title_score + m.description;
+
+// Step 12D: the employer-published posting itself (BA job exchange, the employer's own ATS) is authoritative for an EXPLICIT
+// application address it states, used only when the employer page was not found (a found page always rules). Identity: the
+// address domain must be an official employer site that answered in this run, reached from a stated link (not from an
+// e-mail domain) or naming the company. Staffing-agency postings, refusals and conflicts are never turned into EMAIL.
+const AGENCY = /personalvermittlung|personaldienstleist|arbeitnehmerüberlassung|zeitarbeit|für unseren kunden|im auftrag unseres kunden|for our client/i;
+export function postingRoute(job, rec, ctoks, now = () => new Date().toISOString()) {
+  const authoritative = job.source === 'arbeitsagentur' ? /^https:\/\/(www\.)?arbeitsagentur\.de\//.test(job.job_url || '') : isAts(job.job_url || '');
+  if (!authoritative || job.description_complete === false || job.agency === true || AGENCY.test(job.description || '')) return null;
+  const emails = extractEmails(job.description).map((e) => ({ ...e, source_url: job.job_url, scope: 'posting' }));
+  const apps = emails.filter((e) => e.type === 'APPLICATION');
+  if (!apps.length) return null;
+  const seedSrc = new Map(rec.seeds.map((x) => [site(x.url), x.source]));
+  const official = new Set(rec.fetch_log.filter((f) => f.ok && seedSrc.has(site(f.url))).map((f) => site(f.url))
+    .filter((x) => seedSrc.get(x) !== 'history_email_domain' || ctoks.some((w) => x.includes(w))));
+  for (const e of apps) e.domain_matches_employer = official.has(site(`https://${e.address.split('@')[1]}`));
+  if (!apps.every((e) => e.domain_matches_employer)) { rec.notes.push('posting e-mail not on an official employer domain: not used'); return null; }
+  const portals = extractPortals('', job.job_url, job.description);
+  Object.assign(rec, {
+    status: 'VERIFIED', discovered_via: 'authoritative_posting', application_emails: apps, other_emails: emails.filter((e) => e.type !== 'APPLICATION'), portals,
+    vacancy: { url: job.job_url, fetched_at: job.fetched_at || now(), page_sha256: sha(job.description), match: { level: 'VERIFIED', basis: `employer-published posting (${job.source})`, title_score: 1, description: 1 } },
+    attachments: extractAttachments(job.description),
+  }, classifyRoute(emails, portals, rec.posting_email_refused_text));
+  rec.notes.push(`application address stated in the employer-published posting; domain confirmed as the official employer site (${[...official].join(', ')})`);
+  return rec;
+}
 
 // Never apply twice: report every existing trace of this application, whatever its channel.
 export function channelGuard(job, history) {
@@ -459,10 +488,21 @@ async function main(argv) {
   const hist = existsSync(histFile) ? new Map(JSON.parse(readFileSync(histFile, 'utf8')).map((r) => [r['Application ID'], r])) : new Map();
   const linksFile = join(ROOT, 'local-files/jobs/employer-links.json'); // optional, human-maintained: { "APP-..": ["https://..."] }
   const links = existsSync(linksFile) ? JSON.parse(readFileSync(linksFile, 'utf8')) : {};
+  // Cache (Step 12D): a record of the same vacancy under the same rules younger than VERIFY_CACHE_DAYS (3) is reused, and a
+  // run stops crawling after VERIFY_BUDGET_MIN (20) so the daily step stays inside its timeout; jobs not reached stay unchecked.
+  const rulesSha = sha(readFileSync(join(ROOT, 'config/verification/rules.json')));
+  const cacheDays = Number(process.env.VERIFY_CACHE_DAYS ?? 3), budgetMs = Number(process.env.VERIFY_BUDGET_MIN ?? 20) * 60000, t0 = Date.now();
+  const old = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null;
+  const cached = new Map(old?.rules_sha256 === rulesSha ? old.records.map((r) => [r.application_id, r]) : []);
+  const fresh = (job) => { const r = cached.get(job.application_id); return r && r.job_id === job.job_id && Date.now() - Date.parse(r.verified_at) < cacheDays * 864e5 ? r : null; };
   const deps = await liveDeps();
   const records = [];
+  let reused = 0, skipped = 0;
   try {
   for (const job of jobs) {
+    const c = fresh(job);
+    if (c) { records.push(c); reused++; continue; }
+    if (Date.now() - t0 > budgetMs) { skipped++; continue; }
     const h = hist.get(job.application_id) || null;
     const r = await verifyJob(job, { ...deps, history: h, extraLinks: links[job.application_id] || [] });
     r.channel_guard = channelGuard(job, h);
@@ -476,7 +516,8 @@ async function main(argv) {
   let prev = [];
   if (only && existsSync(out)) prev = JSON.parse(readFileSync(out, 'utf8')).records.filter((r) => !only.includes(r.application_id));
   const all = [...prev, ...records];
-  const doc = { generated_at: new Date().toISOString(), rules_sha256: sha(readFileSync(join(ROOT, 'config/verification/rules.json'))), jobs_file: jobsFile,
+  console.log(`cache: ${reused} reused, ${skipped} left unchecked (time budget)`);
+  const doc = { generated_at: new Date().toISOString(), rules_sha256: rulesSha, jobs_file: jobsFile,
     untrusted_fields: ['evidence', 'text', 'page_title', 'notes'], automatic_sending: false, summary: summarize(all), records: all };
   mkdirSync(dirname(out), { recursive: true, mode: 0o700 });
   writeFileSync(out + '.tmp', JSON.stringify(doc, null, 2) + '\n', { mode: 0o600 });

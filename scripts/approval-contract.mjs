@@ -69,3 +69,22 @@ export const TEXT_ITEMS = ['salary_expectation', 'start_date']; // answered in t
 export const SUPPORTED_RULES = ['separate_cover_letter_pdf', 'combined_supporting_pdf', 'pdf_only'];
 // Supporting documents = required documents other than the generated cover letter, the CV and text items.
 export const supportingTypes = req => ((req && req.documents) || []).filter(d => !['cover_letter', 'cv', ...TEXT_ITEMS].includes(d));
+
+// Automatic policy approval (Step 12). Never a human approval: approved_via = POLICY_VIA, Human Decision stays untouched.
+// Only verified e-mail applications: ELIGIBLE, READY_FOR_APPROVAL, score >= 85, no mandatory gaps, no warnings, no manual review.
+// Same copy in n8n/workflow-11/build-export-plan.js, workflow-12/evaluate-route.js, workflow-14/evaluate-plan.js.
+export const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = 85;
+export function policyBlockers(rec) {
+  const a = (rec && rec.approval) || {}, p = a.policy || {}, rv = (rec && rec.review) || {}, why = [];
+  if (a.approved_via !== POLICY_VIA) return ['not an automatic policy approval'];
+  if (rv.queue !== 'READY_FOR_APPROVAL') why.push('queue is ' + rv.queue);
+  if (rv.matching_decision !== 'ELIGIBLE') why.push('matching decision is ' + rv.matching_decision);
+  if (!(Number(p.score) >= POLICY_MIN_SCORE)) why.push('score ' + p.score + ' is below ' + POLICY_MIN_SCORE);
+  if ((rv.missing_mandatory_qualifications || []).length) why.push('unresolved mandatory requirements');
+  if (!Array.isArray(p.warnings) || p.warnings.length) why.push('unresolved warnings');
+  if (rec.manual_review !== false) why.push('manual review required');
+  if (rec.duplicate_status !== 'NEW') why.push('duplicate status is ' + rec.duplicate_status);
+  if (!String(rv.application_method || '').startsWith('E-Mail to the verified employer address (verification ')) why.push('not a verified e-mail application');
+  if (!/^fp2-[0-9a-f]{24}$/.test(String(p.sheet_fingerprint || ''))) why.push('no Review Queue fingerprint');
+  return why;
+}

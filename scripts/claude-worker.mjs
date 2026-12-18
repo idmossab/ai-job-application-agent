@@ -29,7 +29,8 @@ import { createHash } from 'node:crypto';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
-const REAL_GENERATION_ENABLED = false; // enable only after Workflow 11 exists and its export passes the contract tests.
+const REAL_GENERATION_ENABLED = false; // default. Step 12: only $LOCAL_FILES/automation/config.json {"real_generation": true} enables it.
+const realGeneration = lf => { try { return JSON.parse(readFileSync(join(lf, 'automation/config.json'), 'utf8')).real_generation === true; } catch { return REAL_GENERATION_ENABLED; } };
 export const CFG = {
   bin: env.WORKER_CLAUDE_BIN || join(homedir(), '.local/bin/claude'), model: env.WORKER_MODEL || 'claude-opus-5-5',
   timeoutMs: Number(env.WORKER_TIMEOUT_MS ?? 20 * 60000), pollSeconds: Number(env.WORKER_POLL_SECONDS ?? 30),
@@ -181,7 +182,7 @@ export async function once({ fixture, simulateReal = false, oneShot = null } = {
     const batch = validateBatch(name, raw.toString('utf8'));
     if (Array.isArray(batch)) return finish('failed', { status: 'rejected', reasons: batch });
     const oneShotOk = oneShot && batch.queue.jobs.length === 1 && batch.queue.jobs[0].application_id === oneShot.app && ready === oneShot.sha256;
-    if (p.real && !REAL_GENERATION_ENABLED && !oneShotOk) return finish('failed', { status: 'rejected', reasons: ['real_generation_disabled: Workflow 11 export not yet verified against the approval contract'] });
+    if (p.real && !realGeneration(p.lf) && !oneShotOk) return finish('failed', { status: 'rejected', reasons: ['real_generation_disabled: Workflow 11 export not yet verified against the approval contract'] });
 
     const queuePath = join(p.worker, 'processing', `${id}.queue.json`);
     writeJson(queuePath, batch.queue);

@@ -55,6 +55,24 @@
               "name": "captured_at",
               "value": "={{ $now.toUTC().toISO({ suppressMilliseconds: true }) }}",
               "type": "string"
+            },
+            {
+              "id": "26bbadf9-32c5-4984-b6c9-65ff3ff6be4e",
+              "name": "auto_policy_enabled",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "a0b95148-a99d-4537-8fef-474a13cabf41",
+              "name": "auto_policy_daily_limit",
+              "value": 20,
+              "type": "number"
+            },
+            {
+              "id": "b0f89a6c-eacf-4111-a7e2-374cdedf75c8",
+              "name": "policy_dir",
+              "value": "/files/queue/policy",
+              "type": "string"
             }
           ]
         },

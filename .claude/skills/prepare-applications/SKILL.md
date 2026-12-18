@@ -1,6 +1,6 @@
 ---
 name: prepare-applications
-description: Write German cover letters and application emails for human-approved jobs in local-files/queue/approved-jobs.json and render them for review. Manual only.
+description: Write German cover letters and application emails for approved jobs (human approval or the automatic policy, both checked by the script) in local-files/queue/approved-jobs.json and render them for review. Manual only.
 disable-model-invocation: true
 argument-hint: "[--queue path/to/approved-jobs.json]"
 ---
@@ -36,6 +36,7 @@ Reports to the user are in English; application documents are in German.
    or approve documents yourself.
 3. Run `node scripts/application-docs.mjs render --id <application_id> --draft <drafts_dir>/<application_id>.json $ARGUMENTS`.
    If `ok` is false, fix every `error` issue in the draft and render again (at most 2 more times). Then report.
+   `spelling` issues name words the German dictionary does not know: correct the spelling or rephrase; never invent facts to do so.
 4. Report per job: version directory, status, word counts, any `review` issues, and the path to open:
    the `dir` returned by `render`.
 5. Finish with one line per job: `RESULT <application_id> <ok|failed> <version or reason>`.

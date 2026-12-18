@@ -1,3 +1,2 @@
-
-// Restore Draft Items: the planned drafts again, in the same order, for the Gmail call.
-return $('Drafts To Create').all().map(i => ({ json: i.json }));
+// Restore Draft Items: the planned drafts that passed Guard Submitted, in the same order, for the Gmail call.
+return $('Guard Submitted').all().map(i => { const { _guard, ...p } = i.json; return { json: p }; });

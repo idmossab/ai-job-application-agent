@@ -7,20 +7,22 @@
       "Email Deliverability Specialist", "Email Campaign Specialist", "Email Campaign Operations",
       "Email Production Specialist", "Email Operations Specialist", "Mailing Specialist",
       "E-Mail-Marketing Mitarbeiter", "E-Mail-Marketing Spezialist", "E-Mail-Kampagnenmanagement",
-      "E-Mail-Versand", "E-Mail-Zustellbarkeit", "Newsletter Produktion", "HTML E-Mail Erstellung"
+      "E-Mail-Versand", "E-Mail-Zustellbarkeit", "Newsletter Produktion", "HTML E-Mail Erstellung",
+      "E-Mail Marketing Manager", "Email Deliverability", "Email Campaign Manager", "Newsletter Marketing", "Junior Marketing Automation"
     ],
     "keywords_related": [
-      "Newsletter Marketing", "Junior CRM Marketing", "CRM Campaign Specialist", "Marketing Automation Specialist",
+      "Junior CRM Marketing", "CRM Campaign Specialist", "Marketing Automation Specialist",
       "Campaign Management", "Marketing Operations", "Lifecycle Marketing"
     ],
     "prefilter_title": "marketing|crm|kampagn|campaign|newsletter|mailing|e-?\\s?mail|lifecycle"
   },
   "title": {
-    "direct": "e-?\\s?mail[\\s-]*(marketing|kampagn|campaign|versand|produktion|production|operations|spezialist|specialist|deliverab|zustellbar|manager|automation)|mailing|newsletter[\\s-]*(produktion|production|redakt|manager|spezialist|specialist)|deliverab|zustellbar|html[\\s-]*e-?\\s?mail",
+    "direct": "e-?\\s?mail[\\s-]*(marketing|kampagn|campaign|versand|produktion|production|operations|spezialist|specialist|deliverab|zustellbar|manager|automation)|mailing|newsletter[\\s-]*(produktion|production|redakt|manager|spezialist|specialist)|deliverab|zustellbar|html[\\s-]*e-?\\s?mail|newsletter[\\s-]*marketing|junior[\\s-]*marketing[\\s-]*automation",
     "related": "newsletter|crm|marketing[\\s-]*automation|campaign|kampagn|marketing[\\s-]*operations|lifecycle",
-    "exclude": "\\b(senior|sr\\.|lead|head|director|direktor|chief|principal|vp|architect|engineer|developer|entwickler|security)\\b|leiter|leitung|werkstudent|praktik|ausbildung|azubi|minijob|aushilfe|freelance",
+    "exclude": "\\b(senior|teamlead|team[\\s-]lead|sr\\.|lead|head|director|direktor|chief|principal|vp|architect|engineer|developer|entwickler|security)\\b|leiter|leitung|werkstudent|praktik|ausbildung|azubi|minijob|aushilfe|freelance",
     "review": "manager|managerin|manager:in"
   },
+  "leadership": "führungserfahrung|personalverantwortung|disziplinarische|mitarbeiterführung|führung (eines|des|von) (teams?|mitarbeit)|teamleitung|team leadership|people management|lead(ing)? a team|manag(e|ing) a team|direct reports",
   "signals": {
     "strong": {
       "email_campaign_execution": "(e-?\\s?mail|newsletter)[\\s-]*(kampagne|campaign|versand|aussendung|mailings?)",

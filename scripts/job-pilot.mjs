@@ -133,7 +133,9 @@ const ldValidNow = (p) => !p.validThrough || new Date(p.validThrough) >= new Dat
 const ldTime = (p) => [].concat(p.employmentType || []).join(',').toUpperCase();
 
 // 1. Bundesagentur für Arbeit: list via adapter (max 100 per keyword), detail API = liveness + full description.
-const baList = await ba.fetch({ name: 'pilot', arbeitsagentur: { keywords: KEYWORDS, days: DAYS, size: 100, angebotsart: [1] } }, ctx);
+// BA outage must not cost the other sources: recorded in stats.arbeitsagentur.error, run continues.
+const baList = await ba.fetch({ name: 'pilot', arbeitsagentur: { keywords: KEYWORDS, days: DAYS, size: 100, angebotsart: [1] } }, ctx)
+  .catch((e) => { S('arbeitsagentur').error = String(e.message).slice(0, 200); return []; });
 S('arbeitsagentur').listed = baList.length;
 for (const j of baList) {
   if (!relevantTitle('arbeitsagentur', j.title)) continue;
@@ -146,7 +148,8 @@ for (const j of baList) {
   if (d?.referenznummer !== refnr || !d?.stellenangebotsTitel) { S('arbeitsagentur').not_open++; continue; } // career-ops liveness rule
   if (d.arbeitszeitVollzeit === false) { S('arbeitsagentur').part_time++; continue; }
   const land = d.stellenlokationen?.[0]?.adresse?.land;
-  const external = d.allianzpartnerUrl && !/arbeitsagentur\.de/.test(d.allianzpartnerUrl) ? d.allianzpartnerUrl : null;
+  // externeURL: the employer's own posting when BA mirrors it (an aggregator copy is dropped later by the verifier).
+  const external = [d.allianzpartnerUrl, d.externeURL].find((u) => u && !/arbeitsagentur\.de/.test(u)) || null;
   add('arbeitsagentur', {
     job_id: `arbeitsagentur:${refnr}`, company: d.firma || j.company || null, title: d.stellenangebotsTitel, location: j.location || null,
     country: land ? (/^deutschland$/i.test(land) ? 'Germany' : land) : null, description: text(d.stellenangebotsBeschreibung),
@@ -154,6 +157,7 @@ for (const j of baList) {
     application_method: external ? `external: ${external}` : 'arbeitsagentur.de (Bewerben on the posting)',
     contract_type: { UNBEFRISTET: 'permanent', BEFRISTET: 'fixed-term' }[d.vertragsdauer] || null,
     working_time: d.arbeitszeitVollzeit === true ? 'full-time' : null,
+    agency: d.istPrivateArbeitsvermittlung === true || d.istArbeitnehmerUeberlassung === true,
   });
 }
 
@@ -215,8 +219,9 @@ if (PERSONIO_BOARDS > 0) {
   }
 }
 
-// Prefer: application email, junior-ish title, permanent, email-specific title, then most recent.
-const rank = (j) => j.relevance_score * 10 + (j.application_email ? 3 : 0) + (j.contract_type === 'permanent' ? 1 : 0);
+// Prefer: German postings in Germany, application email, permanent, email-specific title, then most recent.
+const germanPosting = (j) => j.country === 'Germany' || /\b(und|wir|ihre|deine|sie)\b/i.test(j.description || '');
+const rank = (j) => j.relevance_score * 10 + (germanPosting(j) ? 5 : 0) + (j.application_email ? 3 : 0) + (j.contract_type === 'permanent' ? 1 : 0);
 const all = [...results.values()];
 const jobs = all.sort((a, b) => rank(b) - rank(a) || String(b.published_date).localeCompare(String(a.published_date))).slice(0, LIMIT);
 const summary = {

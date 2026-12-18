@@ -51,7 +51,7 @@
             {
               "id": "165b55d1-3430-40b0-b97e-0feee00cce41",
               "name": "max_applications",
-              "value": 5,
+              "value": 20,
               "type": "number"
             },
             {
@@ -83,6 +83,12 @@
               "name": "delivery_ledger_dir",
               "value": "/files/delivery/prepared",
               "type": "string"
+            },
+            {
+              "id": "55ab4ef4-5e57-4963-a850-a2305af1ec8c",
+              "name": "auto_policy_enabled",
+              "value": false,
+              "type": "boolean"
             }
           ]
         },

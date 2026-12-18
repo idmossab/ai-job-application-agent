@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { reviewFingerprint, approvalFingerprint, sha256, deliveryChannel, approvedRequirements } from './approval-contract.mjs';
+import { reviewFingerprint, approvalFingerprint, sha256, deliveryChannel, approvedRequirements, policyBlockers, POLICY_VIA } from './approval-contract.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = f => readFileSync(join(ROOT, 'n8n/workflow-10', f), 'utf8');
@@ -179,4 +179,14 @@ assert.throws(() => node(build, stub({ id: 'synthetic', status: 'approved', cv_h
 const out = node(build, stub({ id: 'synthetic', status: 'approved', cv_hash_verified: true }))[0].json;
 assert.equal(out.rows[0]['Human Decision'], 'Pending'); assert.match(out.rows[0]['Review Fingerprint'], /^fp2-[0-9a-f]{24}$/);
 
+// Automatic policy (Step 12): only a clean, verified e-mail job qualifies; a human approval is never a policy approval.
+const pol = (o = {}, p = {}, rv = {}) => ({ manual_review: false, duplicate_status: 'NEW', ...o,
+  review: { queue: 'READY_FOR_APPROVAL', matching_decision: 'ELIGIBLE', missing_mandatory_qualifications: [], application_method: 'E-Mail to the verified employer address (verification 0123456789ab) | attachments: cover_letter, cv | rules: none', ...rv },
+  approval: { approved_via: POLICY_VIA, policy: { score: 85, warnings: [], sheet_fingerprint: 'fp2-' + '0'.repeat(24), ...p } } });
+assert.deepEqual(policyBlockers(pol()), []);
+const blocked = [pol({}, { score: 84 }), pol({}, { warnings: ['Potential duplicate within this batch'] }), pol({}, { warnings: undefined }), pol({ manual_review: true }), pol({ duplicate_status: 'EXISTING_UNSENT' }),
+  pol({}, {}, { queue: 'HIGH_PRIORITY_REVIEW' }), pol({}, {}, { matching_decision: 'MANUAL REVIEW' }), pol({}, {}, { missing_mandatory_qualifications: ['B2'] }),
+  pol({}, {}, { application_method: 'Employer portal (verification 0123456789ab) | attachments: cover_letter, cv | rules: none' }), pol({}, { sheet_fingerprint: '' })];
+blocked.forEach((r, i) => assert.equal(policyBlockers(r).length, 1, 'policy case ' + i + ': ' + policyBlockers(r)));
+assert.deepEqual(policyBlockers({ ...pol(), approval: { approved_via: 'review-queue-sheet' } }), ['not an automatic policy approval']);
 console.log('approval-contract tests ok');

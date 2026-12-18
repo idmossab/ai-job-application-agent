@@ -71,6 +71,12 @@
               "name": "revoked_dir",
               "value": "/files/queue/revoked",
               "type": "string"
+            },
+            {
+              "id": "057875e4-63cc-45bf-a7de-b17e6c03b6dc",
+              "name": "auto_policy_enabled",
+              "value": false,
+              "type": "boolean"
             }
           ]
         },

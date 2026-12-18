@@ -112,6 +112,25 @@ function resolveDelivery(job, row, cvSha, profileId) {
   return { channel, job: eff(channel), fp: fpOf(eff(channel)), accept: ['SELECT', 'EMAIL', 'PORTAL'].map(ch => fpOf(eff(ch))), error };
 }
 
+// Automatic policy approval (Step 12). Never a human approval: approved_via = POLICY_VIA, Human Decision stays untouched.
+// Only verified e-mail applications: ELIGIBLE, READY_FOR_APPROVAL, score >= 85, no mandatory gaps, no warnings, no manual review.
+// Same copy in n8n/workflow-11/build-export-plan.js, workflow-12/evaluate-route.js, workflow-14/evaluate-plan.js.
+const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = 85;
+function policyBlockers(rec) {
+  const a = (rec && rec.approval) || {}, p = a.policy || {}, rv = (rec && rec.review) || {}, why = [];
+  if (a.approved_via !== POLICY_VIA) return ['not an automatic policy approval'];
+  if (rv.queue !== 'READY_FOR_APPROVAL') why.push('queue is ' + rv.queue);
+  if (rv.matching_decision !== 'ELIGIBLE') why.push('matching decision is ' + rv.matching_decision);
+  if (!(Number(p.score) >= POLICY_MIN_SCORE)) why.push('score ' + p.score + ' is below ' + POLICY_MIN_SCORE);
+  if ((rv.missing_mandatory_qualifications || []).length) why.push('unresolved mandatory requirements');
+  if (!Array.isArray(p.warnings) || p.warnings.length) why.push('unresolved warnings');
+  if (rec.manual_review !== false) why.push('manual review required');
+  if (rec.duplicate_status !== 'NEW') why.push('duplicate status is ' + rec.duplicate_status);
+  if (!String(rv.application_method || '').startsWith('E-Mail to the verified employer address (verification ')) why.push('not a verified e-mail application');
+  if (!/^fp2-[0-9a-f]{24}$/.test(String(p.sheet_fingerprint || ''))) why.push('no Review Queue fingerprint');
+  return why;
+}
+
 // Build Export Plan (Workflow 11): decides which Review Queue approvals may be exported to the Claude Worker.
 // Prepended at build time: contract-lib.js. Spec: docs/approval-contract.md sections 4, 5 and 7. Never approves anything.
 // Inputs: Configuration, fresh Workflow 09 summary, fresh CV hash, fresh sheet read, and the batch files already in the
@@ -155,24 +174,37 @@ const ledger = new Map();
 for (const b of batchesOf('Read Claimed Batches', 'Parse Claimed Batches').concat(inbox.filter(b => markers.has(b.batch_id + '.ready')))) {
   for (const j of b.queue.jobs) {
     const at = String((j.approval || {}).approved_at || '');
-    if (!ledger.has(j.application_id) || at > ledger.get(j.application_id).approved_at) ledger.set(j.application_id, { approved_at: at, batch_id: b.batch_id });
+    if (!ledger.has(j.application_id) || at > ledger.get(j.application_id).approved_at)
+      ledger.set(j.application_id, { approved_at: at, batch_id: b.batch_id, via: (j.approval || {}).approved_via, review_fingerprint: (j.approval || {}).review_fingerprint });
   }
 }
 
+// Automatic policy (Step 12, auto_policy_enabled): a row the human has not decided (Pending) may be exported as approved_via
+// auto-policy/v1 when policyBlockers() finds nothing. Human Decision, User Notes and Decision Date are never written. A human
+// Skip, Block or Approve always wins. Portal-only and ambiguous jobs stay in the Review Queue for a human.
+const autoOn = cfg.auto_policy_enabled === true, policyLimit = Math.max(0, Number(cfg.auto_policy_daily_limit) || 0);
+let policyLeft = policyLimit - [...ledger.values()].filter(l => l.via === POLICY_VIA && String(l.approved_at).slice(0, 10) === capturedAt.slice(0, 10)).length;
+const policyNotQualified = [];
 function evaluate(id, row) {
-  const r = [], base = fresh.get(id);
+  const r = [], base = fresh.get(id), hd = String(row['Human Decision'] || '').trim(), auto = autoOn && ['', 'Pending'].includes(hd);
   if (!APP_ID.test(id)) r.push('invalid application_id');
-  if (row['Human Decision'] !== 'Approve') r.push('Human Decision is ' + (row['Human Decision'] || 'empty'));
+  if (hd !== 'Approve' && !auto) r.push('Human Decision is ' + (hd || 'empty'));
   if (!base) return r.concat('not in the latest Workflow 09 review queues (stale, unavailable, excluded or analysis error)');
   if (!isReviewable(base)) r.push('duplicate, history or matching status not exportable');
-  const del = resolveDelivery(base, row, cvSha, P.id), job = del.job, fp = del.fp; // job = facts with the approved channel and recipient
+  // The policy only ever uses the verified e-mail route (with EMAIL and PORTAL available it chooses EMAIL).
+  const sel = auto && !String(row['Selected Channel'] || '').trim() ? Object.assign({}, row, { 'Selected Channel': 'EMAIL' }) : row;
+  const del = resolveDelivery(base, sel, cvSha, P.id), job = del.job, fp = del.fp; // job = facts with the approved channel and recipient
   if (del.error) r.push('delivery channel: ' + del.error);
-  if (row['Review Fingerprint'] !== fp) r.push('review fingerprint differs: job facts, CV or profile changed since the review');
-  const manual = needsAck(job), notes = String(row['User Notes'] || '').trim();
-  if (manual && !(ACK.test(notes) && notes !== (audited.get(id) || {}).notes)) r.push('manual review not acknowledged for the current facts');
-  const at = String(row['Decision Date'] || ''), age = (Date.parse(capturedAt) - Date.parse(at)) / 864e5;
-  if (!ISO_UTC.test(at)) r.push('Decision Date missing or not UTC ISO (Workflow 10 has not confirmed this approval)');
-  else if (!(age >= -5 / 1440 && age <= maxAge)) r.push('approval older than ' + maxAge + ' days or dated in the future');
+  if (auto ? !del.accept.includes(row['Review Fingerprint']) : row['Review Fingerprint'] !== fp) r.push('review fingerprint differs: job facts, CV or profile changed since the review');
+  const manual = needsAck(job), notes = String(row['User Notes'] || '').trim(), prior = ledger.get(id);
+  let at = String(row['Decision Date'] || '');
+  if (auto) at = prior && prior.via === POLICY_VIA && prior.review_fingerprint === fp ? prior.approved_at : capturedAt; // stable: never re-exported
+  else {
+    const age = (Date.parse(capturedAt) - Date.parse(at)) / 864e5;
+    if (manual && !(ACK.test(notes) && notes !== (audited.get(id) || {}).notes)) r.push('manual review not acknowledged for the current facts');
+    if (!ISO_UTC.test(at)) r.push('Decision Date missing or not UTC ISO (Workflow 10 has not confirmed this approval)');
+    else if (!(age >= -5 / 1440 && age <= maxAge)) r.push('approval older than ' + maxAge + ' days or dated in the future');
+  }
   if (!/^https:\/\/\S+$/.test(String(job.job_url || ''))) r.push('job_url missing or not https');
   for (const k of ['job_id', 'company', 'title']) if (!String(job[k] || '').trim()) r.push(k + ' missing');
   if (String(job.description || '').trim().length < 200 || job.description_complete !== true) r.push('job description incomplete');
@@ -182,10 +214,18 @@ function evaluate(id, row) {
     manual_review: manual, manual_review_ack: manual ? notes : null,
     review: { queue: job.queue, matching_decision: job.matching_decision, match_category: job.match_category,
       missing_mandatory_qualifications: job.missing_mandatory_qualifications || [], application_method: job.application_method },
-    approval: { approved: true, approved_via: APPROVED_VIA, approved_at: at, cv_sha256: cvSha, review_fingerprint: fp },
+    approval: { approved: true, approved_via: auto ? POLICY_VIA : APPROVED_VIA, approved_at: at, cv_sha256: cvSha, review_fingerprint: fp },
     job: { company: job.company, title: job.title, location: job.location ?? null, job_url: job.job_url, application_email: job.application_email ?? null,
       contact_person: null, salutation: null, reference: null, address_lines: [], description: job.description, description_complete: true }
   };
+  if (auto) {
+    rec.approval.policy = { rule: POLICY_VIA, min_score: POLICY_MIN_SCORE, score: base.cv_match_score, sheet_fingerprint: row['Review Fingerprint'],
+      warnings: (base.review_reasons || []).filter(x => !/^ELIGIBLE with score \d+$/.test(String(x))).concat(base.within_daily_capacity === false ? ['outside daily capacity'] : []) };
+    const why = policyBlockers(rec);
+    if (!why.length && !(prior && prior.approved_at === at) && policyLeft <= 0) why.push('daily automatic limit (' + policyLimit + ') reached; next run');
+    if (why.length) { policyNotQualified.push({ application_id: id, reasons: why }); return why.map(x => 'automatic policy: ' + x); }
+    if (!(prior && prior.approved_at === at)) policyLeft--;
+  }
   rec.approval.fingerprint = approvalFingerprint(rec);
   return rec;
 }
@@ -211,5 +251,5 @@ exports.sort((a, b) => order.indexOf(a.application_id) - order.indexOf(b.applica
 const selected = Object.fromEntries([...live].map(([id, r]) => [id, String(r['Selected Channel'] || '')]));
 const delivery = exports.map(e => ({ application_id: e.application_id, recipient: e.job.application_email, method: e.review.application_method }));
 return [{ json: { selected, delivery, captured_at: capturedAt, profile_id: P.id, exports, revocations, already_exported: already, rejected, incomplete_exports_in_inbox: incomplete, stats: {
-  live_rows: live.size, fresh_reviewable_jobs: fresh.size, ledger_ids: ledger.size, not_approved: notApproved, rejected_approvals: rejected.length,
+  auto_policy: { enabled: autoOn, exported: exports.filter(e => e.approval.approved_via === POLICY_VIA).length, not_qualified: policyNotQualified }, live_rows: live.size, fresh_reviewable_jobs: fresh.size, ledger_ids: ledger.size, not_approved: notApproved, rejected_approvals: rejected.length,
   exportable: exports.length, already_exported: already.length, revocations: revocations.length } } }];

@@ -1,0 +1,1009 @@
+{
+  "name": "07 - Real Job Matching Pilot",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1. Setup\nManual start + **central configuration**: Ollama URL, model, generation options, candidate profile and matching rules (all configurable).",
+        "height": 500,
+        "width": 500,
+        "color": 7
+      },
+      "id": "ac29ca90-d1b0-42ac-80cc-df5cbecd4f25",
+      "name": "Note - Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Local Ollama checks\nVersion, then verify the configured model is installed. Stops with a clear error if it is missing.",
+        "height": 500,
+        "width": 780,
+        "color": 6
+      },
+      "id": "8fd245d6-c915-4b22-8ca5-e1028b2acff2",
+      "name": "Note - Ollama",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1460,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Pilot jobs\nRead pilot-jobs.json (read-only), validate records, detect duplicates (IDs, URLs, source IDs, company aliases, text similarity).",
+        "height": 500,
+        "width": 760,
+        "color": 2
+      },
+      "id": "961eec9e-94e6-45d8-b9e6-5ffbe65aa3af",
+      "name": "Note - Data",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2260,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4. Analysis (one job at a time)\nLoop with batch size 1, POST /api/chat with a JSON schema, then parse and time each answer.",
+        "height": 560,
+        "width": 900,
+        "color": 5
+      },
+      "id": "8904a9cf-580b-4e4b-b9a1-e95692a67cca",
+      "name": "Note - Loop",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3284,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 5. Checks & decision\nAI schema/fact checks, deterministic analysis of the ORIGINAL text (experience, leadership, seniority, languages), then the configurable decision engine.",
+        "height": 500,
+        "width": 660,
+        "color": 4
+      },
+      "id": "48c6fe74-dce1-4228-b875-916a42084b6f",
+      "name": "Note - Validation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4244,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 7. Score & ranked results\nDeterministic score /100 (never overrides a rejection or review), results split by decision, every input record accounted for.",
+        "height": 500,
+        "width": 760,
+        "color": 3
+      },
+      "id": "7b80af50-faad-4e96-a271-482a3c5df6c7",
+      "name": "Note - Summary",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        5560,
+        120
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "725aad42-c5df-41be-9420-31a3d27b98ea",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "856ad542-9c3b-43a9-a0a8-19c4ad310f18",
+              "name": "ollama_url",
+              "value": "http://ollama-proxy:11435",
+              "type": "string"
+            },
+            {
+              "id": "69021ede-eb51-4113-ab05-e3f6c0f2d971",
+              "name": "model",
+              "value": "qwen3.5:4b-q4_K_M",
+              "type": "string"
+            },
+            {
+              "id": "601cf838-9e65-4bd8-ba45-a670b3f8800e",
+              "name": "temperature",
+              "value": 0.1,
+              "type": "number"
+            },
+            {
+              "id": "9e15abde-aaab-4386-9055-96dd0994cf33",
+              "name": "num_ctx",
+              "value": 8192,
+              "type": "number"
+            },
+            {
+              "id": "4f9314dd-69cb-4178-9990-77fae9d8e3f2",
+              "name": "num_predict",
+              "value": 2500,
+              "type": "number"
+            },
+            {
+              "id": "3f6ee1f7-fe64-4dc1-9f92-a052ea83a9e6",
+              "name": "think",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "440814a1-c71a-4bc8-9461-d42630af69ea",
+              "name": "stream",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "50f2ea21-566a-425a-908f-08c243b7908e",
+              "name": "test_mode",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "937b8768-35d8-4b4e-8ae1-549cddf3a234",
+              "name": "matching_rules",
+              "value": "{\n  \"max_mandatory_experience_years\": 2,\n  \"reject_mandatory_team_leadership\": true,\n  \"preferred_experience_above_candidate_action\": \"manual_review\",\n  \"missing_required_skill_action\": \"manual_review\",\n  \"unknown_candidate_language_action\": \"flag\",\n  \"rejected_seniority_keywords\": [\n    \"senior\",\n    \"lead\",\n    \"head\",\n    \"director\",\n    \"chief\",\n    \"vp\",\n    \"principal\",\n    \"executive\",\n    \"teamleiter\",\n    \"leiter\",\n    \"leiterin\",\n    \"teamlead\",\n    \"teamleitung\",\n    \"leitung\",\n    \"head of\"\n  ],\n  \"manager_title_keywords\": [\n    \"manager\",\n    \"managerin\"\n  ],\n  \"never_assume_skills\": [\n    \"shopify\",\n    \"crm\",\n    \"hubspot\",\n    \"salesforce\",\n    \"brevo\",\n    \"paid advertising\",\n    \"google ads\",\n    \"meta ads\",\n    \"facebook ads\",\n    \"newsletter\",\n    \"mailchimp\",\n    \"cleverreach\",\n    \"klaviyo\",\n    \"rapidmail\",\n    \"inxmail\",\n    \"emarsys\",\n    \"braze\",\n    \"segmentierung\",\n    \"segmentation\",\n    \"a/b test\",\n    \"ab test\",\n    \"split test\"\n  ],\n  \"ignored_skill_keywords\": [\n    \"kommunikation\",\n    \"communication\",\n    \"teamf\",\n    \"team player\",\n    \"zuverlässig\",\n    \"reliab\",\n    \"selbstständig\",\n    \"eigenständig\",\n    \"independent\",\n    \"motivation\",\n    \"analytisch\",\n    \"analytical\",\n    \"organisation\",\n    \"organization\",\n    \"deutsch\",\n    \"englisch\",\n    \"german\",\n    \"english\",\n    \"sprachkenntnis\",\n    \"language\"\n  ],\n  \"skill_aliases\": {\n    \"email marketing\": [\n      \"email marketing\"\n    ],\n    \"email deliverability\": [\n      \"deliverability\",\n      \"email zustellbarkeit\",\n      \"zustellbarkeit\",\n      \"inbox placement\"\n    ],\n    \"html emails\": [\n      \"html email\",\n      \"html mail\",\n      \"html kenntnisse für email\",\n      \"html für email\"\n    ],\n    \"email campaign sending\": [\n      \"email kampagne\",\n      \"email campaign\",\n      \"kampagnenversand\",\n      \"versand von email\",\n      \"campaign sending\"\n    ],\n    \"ip and domain warm up\": [\n      \"warm up\",\n      \"warmup\"\n    ],\n    \"sender reputation monitoring\": [\n      \"sender reputation\",\n      \"absenderreputation\"\n    ],\n    \"blacklist monitoring\": [\n      \"blacklist\",\n      \"blocklist\"\n    ]\n  },\n  \"language_aliases\": {\n    \"German\": [\n      \"deutsch(?!land)\",\n      \"german(?!y)\"\n    ],\n    \"English\": [\n      \"englisch\",\n      \"english\"\n    ]\n  },\n  \"text_rules\": {\n    \"preferred_markers\": [\n      \"wünschenswert\",\n      \"von vorteil\",\n      \"idealerweise\",\n      \"ideally\",\n      \"nice to have\",\n      \"preferred\",\n      \"is a plus\",\n      \"a plus\",\n      \"ist ein plus\",\n      \"gerne\",\n      \"bonus\",\n      \"optional\",\n      \"not required\"\n    ],\n    \"experience_words\": [\n      \"erfahrung\",\n      \"experience\",\n      \"berufserfahrung\"\n    ],\n    \"unrelated_context_words\": [\n      \"seit\",\n      \"since\",\n      \"gegründet\",\n      \"founded\",\n      \"vertrag\",\n      \"contract\",\n      \"befristet\",\n      \"laufzeit\",\n      \"jahre alt\",\n      \"years old\",\n      \"am markt\",\n      \"unternehmen\",\n      \"company\",\n      \"mitarbeitende\",\n      \"employees\"\n    ],\n    \"ambiguous_experience_words\": [\n      \"mehrjährige\",\n      \"langjährige\",\n      \"several years\",\n      \"many years\",\n      \"multiple years\",\n      \"extensive experience\",\n      \"umfangreiche berufserfahrung\",\n      \"fundierte\",\n      \"fundierter\",\n      \"einschlägige\",\n      \"einschlägiger\",\n      \"solide berufserfahrung\",\n      \"umfassende berufserfahrung\",\n      \"mehrjähriger\"\n    ],\n    \"entry_level_words\": [\n      \"berufseinsteiger\",\n      \"erste berufserfahrung\",\n      \"entry-level\",\n      \"entry level\",\n      \"career starter\",\n      \"berufsanfänger\",\n      \"absolvent\",\n      \"graduate\",\n      \"no experience required\",\n      \"keine berufserfahrung erforderlich\",\n      \"young professional\"\n    ],\n    \"leadership_patterns\": [\n      \"führungserfahrung\",\n      \"personalverantwortung\",\n      \"disziplinarische führung\",\n      \"teamleitung\",\n      \"teamleiter\",\n      \"team leadership\",\n      \"leadership experience\",\n      \"lead a team\",\n      \"leading a team\",\n      \"manage a team\",\n      \"managing a team\",\n      \"people management\",\n      \"führen ein team\",\n      \"führung eines teams\",\n      \"team von \\\\d+ mitarbeit\",\n      \"mitarbeiterführung\",\n      \"führung von mitarbeit\",\n      \"team management\",\n      \"direct reports\",\n      \"fachliche und disziplinarische\"\n    ],\n    \"language_level_words\": [\n      \"muttersprache\",\n      \"native\",\n      \"verhandlungssicher\",\n      \"fließend\",\n      \"fluent\",\n      \"sehr gute\",\n      \"sehr gut\",\n      \"gute\",\n      \"gut\",\n      \"good\",\n      \"solide\",\n      \"grundkenntnisse\",\n      \"basic\",\n      \"in wort und schrift\",\n      \"written and spoken\"\n    ],\n    \"work_authorization_patterns\": [\n      \"arbeitserlaubnis\",\n      \"work permit\",\n      \"right to work\",\n      \"eu[- ]bürger\",\n      \"eu citizen\",\n      \"relocat\",\n      \"umzug\",\n      \"visa sponsorship\",\n      \"aufenthaltstitel\"\n    ],\n    \"leadership_reference_pattern\": \"(?:(?:mit|an|von|zur|zum|bei|unter) (?:der|dem|den|die|unserer|unserem|ihrer|ihrem|deiner|deinem|einer|einem) |berichtest an (?:die|den|der) |reports? to (?:the |our |your )?|together with (?:the |our )?|supporting (?:the |our )?)$\"\n  },\n  \"score_bands\": {\n    \"strong_match\": 85,\n    \"good_match\": 75,\n    \"manual_review\": 60\n  },\n  \"queue_allowed_categories\": [\n    \"strong_match\",\n    \"good_match\"\n  ],\n  \"human_approval_required\": true,\n  \"mandatory_disqualifications_override_score\": true\n}",
+              "type": "object"
+            },
+            {
+              "id": "9c7dd55b-430a-4508-ad4e-487ca7bdb00e",
+              "name": "job_categories",
+              "type": "object",
+              "value": "{\"CRM\":{\"title_keywords\":[\"crm\"],\"cv_profiles\":[]},\"Software Development\":{\"title_keywords\":[\"developer\",\"entwickler\",\"engineer\",\"shopify\"],\"cv_profiles\":[\"Software Development\"]},\"Newsletter\":{\"title_keywords\":[\"newsletter\"],\"cv_profiles\":[]},\"Email Marketing\":{\"title_keywords\":[\"email\",\"e-mail\",\"deliverability\",\"mailing\"],\"cv_profiles\":[\"Email Marketing\"]},\"Marketing (general)\":{\"title_keywords\":[\"marketing\"],\"cv_profiles\":[]}}"
+            },
+            {
+              "id": "a2cf8a46-49ea-47ed-ac40-a62333d01213",
+              "name": "active_profile",
+              "value": "email-marketing",
+              "type": "string"
+            },
+            {
+              "id": "e032e964-036c-4706-bced-be0cfda3db4d",
+              "name": "profiles_directory",
+              "value": "/files/profiles/",
+              "type": "string"
+            },
+            {
+              "id": "a0ed4a78-f5a4-4790-9df6-56a70d75b9b2",
+              "name": "cvs_directory",
+              "value": "/files/cvs/",
+              "type": "string"
+            },
+            {
+              "id": "93dd1854-6723-40c4-bb76-a6b5d82aa634",
+              "name": "simulate",
+              "value": "none",
+              "type": "string"
+            },
+            {
+              "id": "1f5e79d5-5a8c-4156-ae59-2f6c1326f383",
+              "name": "profile_domain_keywords",
+              "type": "object",
+              "value": "{\"Email Marketing\":[\"email\",\"e-mail\",\"deliverability\",\"zustellbarkeit\",\"newsletter\",\"mailing\",\"inbox\",\"mailer\"],\"Software Development\":[\"developer\",\"entwickler\",\"software\",\"programm\",\"engineer\"],\"AI Content Creation\":[\"content\",\"creator\",\"video\"],\"Automation\":[\"automation\",\"automatisierung\",\"n8n\",\"workflow\",\"scripting\"]}"
+            },
+            {
+              "id": "fcad81fb-bff2-4308-aaf3-858692be4e84",
+              "name": "scoring",
+              "type": "object",
+              "value": "{\"weights\":{\"responsibilities\":30,\"required_skills\":25,\"experience\":15,\"languages\":10,\"preferred_skills\":10,\"contract_location\":10},\"bands\":[{\"min\":85,\"label\":\"Strong Match\"},{\"min\":75,\"label\":\"Good Match\"},{\"min\":60,\"label\":\"Manual Review\"},{\"min\":0,\"label\":\"Low Match\"}],\"queue_bands\":[\"Strong Match\",\"Good Match\"],\"preferences\":{\"contract_keywords\":[\"permanent\",\"unbefristet\",\"full-time\",\"full time\",\"vollzeit\"],\"avoid_contract_keywords\":[\"fixed\",\"temporary\",\"limited\"],\"country_keywords\":[\"germany\",\"deutschland\"]}}"
+            },
+            {
+              "id": "3a5cc6dd-0c10-4897-8d5e-43888652f3df",
+              "name": "started_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "949fa437-fe2a-4609-9f8a-6fa0161f3b38",
+              "name": "chars_per_token",
+              "value": 3,
+              "type": "number"
+            },
+            {
+              "id": "20ae278b-e6be-4f95-bbca-f2644e5236e6",
+              "name": "prompt_overhead_tokens",
+              "value": 900,
+              "type": "number"
+            },
+            {
+              "id": "e0c10a0c-fb16-49a3-8420-d594a3d2eeaf",
+              "name": "duplicate_rules",
+              "value": "{\"confirm_similarity\":0.9,\"confirm_same_context_similarity\":0.8,\"review_similarity\":0.6,\"company_aliases\":{\"dis ag\":[\"dis ag\"]},\"boilerplate_pattern\":\"bewerb|kontakt|ansprechpartner|telefon|tel\\\\.|www\\\\.|https?:|@|personalvermittlung|direktvermittlung|arbeitnehmerüberlassung|datenschutz|gleichbehandlung|chancengleich|wir freuen uns|vorliegende stelle|interessiert\\\\?|xing|stepstone|jobnummer|referenznummer\"}",
+              "type": "object"
+            },
+            {
+              "id": "764c5ffe-9795-4f97-8402-651fabd5a620",
+              "name": "related_role_keywords",
+              "value": "[\"email\",\"e-mail\",\"newsletter\",\"marketing\",\"crm\",\"automation\",\"deliverability\",\"kampagne\",\"campaign\",\"mailing\"]",
+              "type": "array"
+            },
+            {
+              "id": "79cecb9b-7da3-4d7f-ae75-53578a95431c",
+              "name": "input_dataset",
+              "value": "current",
+              "type": "string"
+            },
+            {
+              "id": "9c8c9e5a-b77e-462e-ba1b-b2ded6cc620a",
+              "name": "datasets",
+              "value": "{\"baseline\":\"/files/jobs/baseline/pilot-jobs-v1.json\",\"current\":\"/files/jobs/pilot-jobs-v2.json\"}",
+              "type": "object"
+            },
+            {
+              "id": "4bf5bb44-361a-4d0b-bb7c-f0a51003d73c",
+              "name": "job_filter_regex",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "3a6f29a6-91a6-449d-983f-1a02c166756b",
+              "name": "seed",
+              "value": 42,
+              "type": "number"
+            },
+            {
+              "id": "5393cc6c-384a-4d4c-9b59-982848531457",
+              "name": "min_evidence_support",
+              "value": 0.7,
+              "type": "number"
+            },
+            {
+              "id": "c3005b58-eae7-4a86-9c2c-924fafae062e",
+              "name": "matching_v2",
+              "value": "{\"concepts\":{\"email marketing\":[\"email marketing\",\"emailmarketing\"],\"email campaign sending\":[\"email kampagne\",\"email campaign\",\"kampagnenversand\",\"versand von email\",\"versand von mailings\",\"mailing versand\",\"email versand\",\"campaign sending\",\"campaign execution\",\"sending email\",\"sending and optimising email\"],\"email campaign management\":[\"kampagnenmanagement\",\"campaign management\",\"kampagnenplanung\",\"konzeption von email\",\"customer journey\"],\"marketing automation\":[\"marketing automation\",\"automation plattform\",\"automatisierte kampagnen\",\"automated campaigns\"],\"newsletter\":[\"newsletter\",\"mailing\"],\"html emails\":[\"html email\",\"html mail\",\"html template\",\"email template\",\"html newsletter\",\"html kenntnisse für email\",\"html für email\"],\"html css\":[\"html\",\"css\"],\"email deliverability\":[\"deliverability\",\"zustellbarkeit\",\"email zustellbarkeit\",\"inbox placement\",\"zustellrate\",\"zustellquote\"],\"ip and domain warm up\":[\"warm up\",\"warmup\",\"ip warm\",\"domain warm\",\"aufwärm\"],\"sender reputation\":[\"sender reputation\",\"absenderreputation\",\"reputation\"],\"blacklist monitoring\":[\"blacklist\",\"blocklist\",\"spam trap\",\"spamfilter\"],\"wordpress\":[\"wordpress\"],\"python\":[\"python\"],\"bash\":[\"bash\",\"shell scripting\"],\"sql\":[\"sql\",\"postgresql\",\"sqlite\",\"mysql\"],\"apis\":[\"api\",\"apis\",\"rest api\",\"schnittstelle\"],\"generative ai\":[\"chatgpt\",\"claude\",\"generative ki\",\"generativer ki\",\"generative ai\",\"ki tools\",\"ai tools\",\"künstliche intelligenz\",\"llm\",\"prompt\"],\"linux\":[\"linux\"],\"git\":[\"git\",\"github\",\"gitlab\"],\"docker\":[\"docker\"],\"javascript\":[\"javascript\"],\"content creation\":[\"content\",\"texterstellung\",\"copywriting\",\"texte erstellen\",\"redaktion\"],\"social media\":[\"social media\",\"instagram\",\"facebook\",\"linkedin\",\"tiktok\"],\"seo\":[\"seo\"],\"sea\":[\"sea\",\"google ads\",\"sem\"],\"kpi analysis\":[\"kpi\",\"kpis\",\"reporting\",\"analytics\",\"google analytics\",\"auswertung\"],\"graphic design\":[\"photoshop\",\"indesign\",\"illustrator\",\"canva\",\"grafikdesign\",\"mediengestaltung\"]},\"email_concepts\":[\"email marketing\",\"email campaign sending\",\"email campaign management\",\"newsletter\",\"html emails\",\"email deliverability\",\"ip and domain warm up\",\"sender reputation\",\"blacklist monitoring\"],\"partial_credit\":{\"email campaign management\":{\"from\":\"email campaign sending\",\"credit\":0.5},\"html emails\":{\"from\":\"html css\",\"credit\":0.5}},\"sections\":{\"requirements\":[\"dein profil\",\"ihr profil\",\"anforderungen\",\"das bringst du mit\",\"was du mitbringst\",\"das bringen sie mit\",\"was sie mitbringen\",\"qualifikationen\",\"deine qualifikationen\",\"ihre qualifikationen\",\"your profile\",\"requirements\",\"qualifications\",\"what you bring\",\"what we expect\",\"was wir erwarten\"],\"responsibilities\":[\"deine aufgaben\",\"ihre aufgaben\",\"aufgaben\",\"verantwortlichkeiten\",\"dein job\",\"das erwartet dich\",\"das erwartet sie\",\"was dich erwartet\",\"your tasks\",\"responsibilities\",\"your role\",\"what you will do\",\"tätigkeiten\",\"deine rolle\"],\"offer\":[\"wir bieten\",\"was wir bieten\",\"unser angebot\",\"benefits\",\"we offer\",\"what we offer\",\"deine vorteile\",\"ihre vorteile\",\"das bieten wir\"]},\"soft_skill_words\":[\"kommunikation\",\"teamf\",\"teamgeist\",\"teamplayer\",\"team player\",\"zuverlässig\",\"eigeninitiative\",\"selbstständig\",\"eigenständig\",\"strukturiert\",\"organisation\",\"kreativ\",\"flexib\",\"belastbar\",\"motivation\",\"engagement\",\"communication\",\"reliab\",\"proaktiv\",\"analytisch\",\"lernbereit\",\"neugier\",\"spaß\",\"freude\",\"leidenschaft\"],\"soft_max_words\":12,\"hard_markers\":[\"ausbildung\",\"studium\",\"abschluss\",\"degree\",\"qualifikation\",\"kenntnisse\",\"erfahrung\",\"experience\",\"tool\",\"system\",\"software\",\"html\",\"marketing\",\"email\",\"crm\",\"seo\"],\"education_keywords\":[\"ausbildung\",\"studium\",\"abschluss\",\"degree\",\"bachelor\",\"master\",\"hochschul\",\"universit\",\"qualifikation\"],\"email_role_min_relevance\":0.35,\"relevance_weights\":{\"duties\":0.5,\"requirements\":0.3,\"title\":0.2},\"email_title_pattern\":\"e-?mail|newsletter|mailing|deliverab|zustell\",\"adjacent_min_core_items\":2,\"leadership_people_pattern\":\"team|mitarbeit|personal|people|staff|direct report|führung|leitung|leiten|disziplinarisch\",\"language_item_max_words\":15}",
+              "type": "object"
+            },
+            {
+              "id": "5741ecd0-0818-4e80-8a6a-cc818ce302c0",
+              "name": "max_responsibilities",
+              "value": 8,
+              "type": "number"
+            },
+            {
+              "id": "9df33088-f294-4797-9017-55d1ae30c786",
+              "name": "max_preferred",
+              "value": 8,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5a595105-265a-4bc5-8581-b87d00e9464d",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Configuration').first().json.ollama_url }}/api/version",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "719bb63e-6271-425e-a862-55a001cef302",
+      "name": "Check Ollama Version",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Configuration').first().json.ollama_url }}/api/tags",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "0d8cdff4-1594-4995-bd67-548a34a3c040",
+      "name": "Get Ollama Models",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1764,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "33cf4ae0-e8f9-4fca-a54c-f6326d9d36e0",
+              "leftValue": "={{ ($json.models || []).some(m => m.name === $('Configuration').first().json.model || m.model === $('Configuration').first().json.model) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4701a059-c9d4-4682-9c5e-314adf7673d4",
+      "name": "Model Available?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1988,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'Model ' + $('Configuration').first().json.model + ' is not installed in Ollama. Installed: ' + ($json.models || []).map(m => m.name).join(', ') }}"
+      },
+      "id": "51e85ba7-5ca6-4f8a-9ffa-d532a306637d",
+      "name": "Stop - Model Missing",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2196,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "abb847c8-340c-433d-b56b-81bb894bcd2b",
+      "name": "Loop Over Jobs",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        3348,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "@file:prepare-chat-request.js"
+      },
+      "id": "3267a256-3860-4d84-bce6-7b49611a81f7",
+      "name": "Prepare Chat Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3556,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configuration').first().json.ollama_url }}/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "6021ea84-f90e-4b90-be06-7d2fdaabf2fe",
+      "name": "Analyze Job (Ollama)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3780,
+        464
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:collect-result.js"
+      },
+      "id": "1355cd67-8e65-4a2d-b948-bfe9bb6356ee",
+      "name": "Collect Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4004,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:validate-ai-output.js"
+      },
+      "id": "dfc4b310-1315-4b45-9329-000f2d9a0564",
+      "name": "Validate AI Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4308,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:final-summary.js"
+      },
+      "id": "4eaeda61-772d-4da1-be57-24e36045a7b4",
+      "name": "Final Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:rule-based-text-analysis.js"
+      },
+      "id": "a920009c-c617-4be8-8b79-faf8df6130f0",
+      "name": "Rule-Based Text Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4516,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:decision-engine.js"
+      },
+      "id": "6ec34bca-761f-46f8-8c26-a77d9663ec42",
+      "name": "Decision Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4980,
+        304
+      ]
+    },
+    {
+      "id": "4ca45787-ed28-4323-902b-fc424ed5aa94",
+      "name": "Note - CV Profile",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        440,
+        120
+      ],
+      "parameters": {
+        "content": "## Candidate profile (persistent)\nReads personal.json + <active_profile>.json, checks status = approved, ids and paths, then verifies the CV SHA-256. Stops on any problem. No call to workflow 04.",
+        "height": 500,
+        "width": 1380,
+        "color": 2
+      }
+    },
+    {
+      "id": "bc68ee6f-103c-4658-be35-9faa07389176",
+      "name": "Profile File Paths",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "jsCode": "@file:profile-file-paths.js"
+      }
+    },
+    {
+      "id": "3f112ed9-fa3e-4f8a-a1fd-4676ec33e722",
+      "name": "Read Profile Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        640,
+        300
+      ],
+      "parameters": {
+        "fileSelector": "={{ $json.path }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "6ee83768-198c-4691-b71d-d9e0b46d3f57",
+      "name": "Parse Profile JSON",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        800,
+        300
+      ],
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      }
+    },
+    {
+      "id": "eb9a7a2a-6358-45ad-886c-79dfcd706112",
+      "name": "Load & Validate Profiles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        300
+      ],
+      "parameters": {
+        "jsCode": "@file:load-validate-profiles.js"
+      }
+    },
+    {
+      "id": "f9ddc6cf-8528-41ca-9dc4-b75fa7506b30",
+      "name": "Read Active CV",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1160,
+        300
+      ],
+      "parameters": {
+        "fileSelector": "={{ $json.cvPath }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "20d9b991-da36-4364-8b14-215308a9150d",
+      "name": "Hash CV (SHA-256)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        1360,
+        300
+      ],
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "dataPropertyName": "cvSha256",
+        "encoding": "hex"
+      }
+    },
+    {
+      "id": "cd4e6672-88d5-494e-b17e-93d62d2b4280",
+      "name": "Verify CV & Build Profile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        300
+      ],
+      "parameters": {
+        "jsCode": "@file:verify-cv-build-profile.js"
+      }
+    },
+    {
+      "id": "d4e568c9-69f2-4384-b11a-d79a391c79d6",
+      "name": "Job Scoring",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5620,
+        300
+      ],
+      "parameters": {
+        "jsCode": "@file:job-scoring.js"
+      }
+    },
+    {
+      "id": "67df4486-8b5b-4b78-9879-2f7a4f4e8b6f",
+      "name": "Read Pilot Jobs",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2324,
+        300
+      ],
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.datasets[$('Configuration').first().json.input_dataset] }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "573aeb83-975a-4778-86d4-4df80a3fe0a7",
+      "name": "Parse Pilot Jobs",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        2504,
+        300
+      ],
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      }
+    },
+    {
+      "id": "398505c6-e107-4e06-aeab-1d3fa7d90f27",
+      "name": "Normalize & Validate Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2684,
+        300
+      ],
+      "parameters": {
+        "jsCode": "@file:normalize-validate-jobs.js"
+      }
+    },
+    {
+      "id": "589b62cb-fa0e-4bfa-aba8-2939aaff1152",
+      "name": "Detect Duplicates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2864,
+        300
+      ],
+      "parameters": {
+        "jsCode": "@file:detect-duplicates.js"
+      }
+    },
+    {
+      "id": "01059643-73d9-4787-bfba-d334d320f5a7",
+      "name": "Analyze Requirements",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4740,
+        300
+      ],
+      "parameters": {
+        "jsCode": "@file:analyze-requirements.js"
+      }
+    },
+    {
+      "id": "6d3fecc0-d48d-4cf2-bdf6-619ee1fb6618",
+      "name": "Sub-workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        504
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Profile File Paths",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Ollama Version": {
+      "main": [
+        [
+          {
+            "node": "Get Ollama Models",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Ollama Models": {
+      "main": [
+        [
+          {
+            "node": "Model Available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model Available?": {
+      "main": [
+        [
+          {
+            "node": "Read Pilot Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - Model Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Jobs": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Chat Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Chat Request": {
+      "main": [
+        [
+          {
+            "node": "Analyze Job (Ollama)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Job (Ollama)": {
+      "main": [
+        [
+          {
+            "node": "Collect Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Result": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate AI Output": {
+      "main": [
+        [
+          {
+            "node": "Rule-Based Text Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rule-Based Text Analysis": {
+      "main": [
+        [
+          {
+            "node": "Analyze Requirements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision Engine": {
+      "main": [
+        [
+          {
+            "node": "Job Scoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Profile File Paths": {
+      "main": [
+        [
+          {
+            "node": "Read Profile Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Profile Files": {
+      "main": [
+        [
+          {
+            "node": "Parse Profile JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Profile JSON": {
+      "main": [
+        [
+          {
+            "node": "Load & Validate Profiles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load & Validate Profiles": {
+      "main": [
+        [
+          {
+            "node": "Read Active CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Active CV": {
+      "main": [
+        [
+          {
+            "node": "Hash CV (SHA-256)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash CV (SHA-256)": {
+      "main": [
+        [
+          {
+            "node": "Verify CV & Build Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify CV & Build Profile": {
+      "main": [
+        [
+          {
+            "node": "Check Ollama Version",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job Scoring": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Pilot Jobs": {
+      "main": [
+        [
+          {
+            "node": "Parse Pilot Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Pilot Jobs": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Validate Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Validate Jobs": {
+      "main": [
+        [
+          {
+            "node": "Detect Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Duplicates": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Requirements": {
+      "main": [
+        [
+          {
+            "node": "Decision Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sub-workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

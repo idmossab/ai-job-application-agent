@@ -217,6 +217,17 @@ try {
   assert.equal(r.json.authorized.length, 0); assert.match(reasons(r, 'APP-DEMO0001'), /CV changed/);
 
   if (process.env.DEMO_OUT) { cpSync(v1, process.env.DEMO_OUT, { recursive: true }); console.log(`demo copied to ${process.env.DEMO_OUT}`); }
+  // Spelling (Step 12): hunspell output minus known words; a missing hunspell/dictionary returns null (policy documents then fail).
+  const { spelling } = await import('./application-docs.mjs');
+  // Stub dictionary: every token outside this word list is unknown.
+  const stub = join(T, 'spell.sh'); writeFileSync(stub, "#!/bin/sh\ntr -s ' ,.' '\\n' | grep -vxE 'Meine|bei|und|Kampagnen|Planung|Werkzeuge'\nexit 0\n", { mode: 0o755 });
+  process.env.SPELL_BIN = stub;
+  assert.deepEqual(spelling('Meine Bewerbng bei FiktivGmbH', new Set(['fiktivgmbh'])), ['Bewerbng']);
+  // Compounds of known words, hyphenated parts and abbreviations pass; a typo inside a compound does not.
+  assert.deepEqual(spelling('Kampagnenplanung und KI-Werkzeuge, Kampagnenplanng', new Set()), ['Kampagnenplanng']);
+  process.env.SPELL_BIN = join(T, 'missing-hunspell');
+  assert.equal(spelling('Text', new Set()), null);
+  delete process.env.SPELL_BIN;
   console.log('application-docs tests ok');
 } finally {
   rmSync(T, { recursive: true, force: true });

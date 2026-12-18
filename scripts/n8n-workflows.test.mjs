@@ -3,9 +3,11 @@
 // Static safety checks, shared-helper copies, and the in-workflow synthetic self-tests of WF12-WF14 run in a VM.
 // Fictional data only; no n8n, Gmail or Sheets. WF09 -> WF10 -> WF11 -> worker end to end: scripts/wf11.test.mjs.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import vm from 'node:vm';
-import { skeleton, WORKFLOWS } from './n8n-sync.mjs';
+import { skeleton, WORKFLOWS, fromLive, sanitize, setSwitches, SWITCHES } from './n8n-sync.mjs';
 import { approvalFingerprint as nodeApproval } from './approval-contract.mjs';
 
 const wf = Object.fromEntries(WORKFLOWS.map(n => [n, skeleton(n)]));
@@ -30,7 +32,7 @@ assert.equal(cfg('12').automatic_sending, false); assert.equal(cfg('13').automat
 
 // 2. Copies of shared helpers stay identical (n8n Code nodes cannot import).
 const files = WORKFLOWS.flatMap(n => wf[n].nodes.filter(x => x.parameters.jsCode).map(x => [`${n}/${x.name}`, x.parameters.jsCode]));
-for (const name of ['sha256', 'clean', 'reviewFingerprint', 'approvalFingerprint', 'uncovered', 'channelMethod', 'resolveDelivery']) {
+for (const name of ['sha256', 'clean', 'reviewFingerprint', 'approvalFingerprint', 'uncovered', 'channelMethod', 'resolveDelivery', 'policyBlockers']) {
   const copies = files.filter(([, s]) => s.includes(`function ${name}(`));
   assert.ok(copies.length, name);
   for (const [where, s] of copies) assert.equal(fn(s, name), fn(copies[0][1], name), `${name} differs in ${where}`);
@@ -39,7 +41,7 @@ for (const name of ['sha256', 'clean', 'reviewFingerprint', 'approvalFingerprint
 const seg = s => s.slice(s.indexOf('const REQUIRED = '), s.indexOf('\nfunction run('));
 assert.equal(seg(code('14', 'Evaluate & Plan')), seg(code('12', 'Evaluate & Route')), 'WF14 decide() copy differs from WF12');
 const contract = readFileSync(new URL('./approval-contract.mjs', import.meta.url), 'utf8');
-for (const name of ['clean', 'reviewFingerprint', 'approvalFingerprint']) assert.equal(fn(files.find(([, s]) => s.includes(`function ${name}(`))[1], name), fn(contract, name).replace(/^export /, ''), name);
+for (const name of ['clean', 'reviewFingerprint', 'approvalFingerprint', 'policyBlockers']) assert.equal(fn(files.find(([, s]) => s.includes(`function ${name}(`))[1], name), fn(contract, name).replace(/^export /, ''), name);
 
 // 3. WF12: fixtures -> Evaluate & Route -> Test Oracle (legacy, EMAIL, PORTAL, combined and separate documents).
 const fx = run(code('12', 'Synthetic Delivery Fixtures'));
@@ -66,8 +68,142 @@ const w = plan([doc('APP-NEW1', ['cover-letter.pdf', 'cv-and-documents.pdf']), d
 assert.deepEqual(Object.keys(w[0].json.documents_sha256), ['cover-letter.pdf', 'cv-and-documents.pdf'], 'portal/combined: no e-mail files required');
 assert.deepEqual(Object.keys(w[1].json.documents_sha256), ['cover-letter.pdf', 'cv.pdf', 'email.txt', 'email.html'], 'legacy versions unchanged');
 
-// 6. Records exported by WF11 carry fingerprints the Node gate reproduces.
+// 6. WF13: live Applications check right before Gmail (independent of approval files and draft ledger; fails closed).
+const c13 = wf['13'].connections, next = n => (c13[n]?.main || []).map(o => (o || []).map(x => x.node));
+assert.deepEqual(next('Anything To Create?'), [['Read Applications Status'], ['Final Summary']]);
+assert.deepEqual(next('Read Applications Status'), [['Guard Submitted']]);
+assert.deepEqual(next('Still Anything To Create?'), [['Pending Markers'], ['Final Summary']]);
+assert.match(code('13', 'Restore Draft Items'), /\$\('Guard Submitted'\)/, 'Gmail gets only guarded drafts');
+const upstream = (n, seen = new Set()) => { for (const [a, c] of Object.entries(c13)) if (c.main.flat().some(x => x && x.node === n) && !seen.has(a)) { seen.add(a); upstream(a, seen); } return seen; };
+assert.ok(upstream('Create Gmail Draft').has('Guard Submitted'), 'no path to Gmail around the guard');
+const rd = wf['13'].nodes.find(n => n.name === 'Read Applications Status');
+assert.equal(rd.parameters.method, 'GET'); assert.ok(rd.executeOnce && !rd.continueOnFail && !rd.onError, 'read failure stops the run');
+const H = ['Application ID', 'Company', 'Job Title', 'Job URL', 'Application Status', 'Applied Date', 'Submission Confirmation', 'Tracking Status'];
+const plannedDrafts = ['APP-SENT0001', 'APP-DATE0001', 'APP-CONF0001', 'APP-TRACK001', 'APP-OPEN0001', 'APP-DEMO0001', 'APP-BLOCK001', 'APP-DUPURL01', 'APP-DUPCT001']
+  .map(id => ({ json: { key: id + '-v1', application_id: id, raw: 'x', job: { company: { 'APP-BLOCK001': 'Gesperrt GmbH', 'APP-DUPCT001': 'Alt AG' }[id] || 'Fiktiv ' + id,
+    title: id === 'APP-DUPCT001' ? 'Rolle Alt' : 'Rolle', job_url: id === 'APP-DUPURL01' ? 'https://syn.example/old/' : 'https://syn.example/' + id } } }));
+const guard = (values, blk = [['Company'], ['gesperrt gmbh ']]) => run(code('13', 'Guard Submitted'), { 'Drafts To Create': plannedDrafts, 'Read Applications Status': J(values === undefined ? {} :
+  { valueRanges: [{ range: 'Applications!A1:Z1000', values }, ...(blk ? [{ range: 'Blocklist!A1:Z1000', ...(blk.length ? { values: blk } : {}) }] : [])] }) });
+const OLD = ['APP-HIST0001', 'Alt AG', 'Rolle Alt', 'https://syn.example/old', 'Applied'];
+const g = guard([H, ['APP-SENT0001', 'A', 'Rolle', '', 'Applied'], ['APP-DATE0001', 'B', 'Rolle', '', 'Ready - awaiting approval', 46000],
+  ['APP-CONF0001', 'C', 'Rolle', '', 'Ready - awaiting approval', '', 'Submitted via Portal'], ['APP-TRACK001', 'D', 'Rolle', '', '', '', '', 'Interview'],
+  ['APP-OPEN0001', 'E', 'Rolle', '', 'Ready - awaiting approval'], OLD]);
+assert.deepEqual(g.map(i => i.json.application_id), ['APP-OPEN0001', 'APP-DEMO0001'], 'submitted, blocklisted and already-applied vacancies blocked; unsent and fictional TEST drafts pass');
+assert.deepEqual(Object.fromEntries(g[0].json._guard.blocked.map(b => [b.application_id, b.reason.split(':')[0]])), { 'APP-SENT0001': 'already submitted', 'APP-DATE0001': 'already submitted',
+  'APP-CONF0001': 'already submitted', 'APP-TRACK001': 'already submitted', 'APP-BLOCK001': 'company is on the Blocklist', 'APP-DUPURL01': 'same vacancy already submitted as APP-HIST0001',
+  'APP-DUPCT001': 'same vacancy already submitted as APP-HIST0001' });
+assert.equal(guard([H, ['APP-OPEN0001', 'E', 'Rolle', '', 'Closed']]).filter(i => i.json.application_id === 'APP-OPEN0001').length, 0, 'closed blocked');
+assert.ok(guard([H], []).some(i => i.json.application_id === 'APP-BLOCK001'), 'empty Blocklist tab blocks nothing');
+for (const bad of [undefined, [], [['Application ID', 'Company']]]) assert.throws(() => guard(bad), /could not be verified/, 'fails closed: ' + JSON.stringify(bad));
+assert.throws(() => guard([H], null), /Blocklist sheet could not be verified/, 'fails closed without the Blocklist');
+const restored = run(code('13', 'Restore Draft Items'), { 'Guard Submitted': g });
+assert.ok(restored.every(i => !('_guard' in i.json)) && restored.length === 2);
+assert.match(wf['13'].nodes.find(n => n.name === 'Read Applications Status').parameters.url, /values:batchGet\?.*ranges=Applications&ranges=Blocklist$/);
+// WF13 daily limit: drafts created or attempted today (REAL ledger entries) count against daily_draft_limit; max_drafts caps one run.
+{ const src = code('13', 'Build Drafts'), snip = src.slice(src.indexOf('const dayOf = '), src.indexOf('plan = [], records = [];')) + 'plan = [];';
+  const lim = (ledger, c) => ({ ...vm.runInNewContext(`(() => { ${snip}; return { usedToday, max }; })()`, { ledger, cfg: { timezone: "UTC", daily_draft_limit: 20, max_drafts: 20, mode: "REAL", ...c }, Intl, Date }) });
+  const now = new Date().toISOString(), old = '2020-01-01T10:00:00Z', e = (k, o) => ({ json: { schema: 'gmail-draft/v1', source: 'REAL', key: k, created_at: now, ...o } });
+  assert.deepEqual(lim([], {}), { usedToday: 0, max: 20 });
+  assert.deepEqual(lim([e('a'), e('b'), e('c', { created_at: old }), e('t', { source: 'TEST' }), { json: { schema: 'gmail-draft-pending/v1', source: 'REAL', key: 'd', attempted_at: now } },
+    { json: { schema: 'gmail-draft-pending/v1', source: 'REAL', key: 'a', attempted_at: now } }], {}), { usedToday: 3, max: 17 }, 'today: a, b, pending d; old and TEST drafts not counted');
+  assert.equal(lim(Array.from({ length: 21 }, (_, k) => e('k' + k)), {}).max, 0, 'never negative');
+  assert.equal(lim(Array.from({ length: 20 }, (_, k) => e('k' + k)), {}).max, 0, '20 is the daily ceiling');
+  assert.equal(lim([e('a')], { max_drafts: 1 }).max, 1); assert.equal(lim([1, 2, 3, 4, 5].map(k => e('k' + k)), { mode: 'TEST', max_drafts: 1 }).max, 1, 'TEST drafts are not limited by real ones');
+  assert.equal(cfg('13').daily_draft_limit, 20); assert.equal(cfg('11').auto_policy_daily_limit, 20); assert.equal(cfg('12').max_applications, 20); assert.equal(cfg('13').max_drafts, 1, 'repo keeps the safe TEST value'); }
+
+// 7. WF15 tracking: in-workflow self-tests plus the real-data path (submission, follow-up dates, duplicates, Dashboard statistics).
+const tz = cfg('15').timezone, TODAY = Math.round(Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) + 'T00:00:00Z') / 864e5) + 25569;
+const AH = ['Application ID', 'Company', 'Job Title', 'Location', 'Job URL', 'Application Status', 'Applied Date', 'Follow-up Date', 'Response Status', 'Interview Date', 'Notes',
+  'Tracking Status', 'Delivery Channel', 'Submission Confirmation', 'Last Response Date', 'Tracking Alert', 'Tracking Key'];
+const DH = ['Application ID', 'Company', 'Job Title', 'Document Version', 'Delivery Method', 'Recipient Email', 'Application URL', 'Cover Letter Path', 'Validation Status', 'Review Decision', 'Delivery Status'];
+const A = (id, o = {}) => AH.map(h => o[h] ?? ({ 'Application ID': id, Company: 'Fiktiv ' + id, 'Job Title': 'Rolle', Location: 'Berlin', 'Job URL': 'https://syn.example/' + id, 'Application Status': 'Ready - awaiting approval' })[h] ?? '');
+const track = (apps, docs = [], ledger = []) => run(code('15', 'Build Tracking Plan'), { Configuration: J(cfg('15')),
+  'Read Sheets': J({ valueRanges: [{ range: 'Applications!A1:Z9', values: [AH, ...apps] }, { range: "'Document Review'!A1:K9", values: [DH, ...docs] }, { range: "'Review Queue'!A1:A1", values: [['Application ID']] },
+    { range: 'Settings!A1:B2', values: [['Setting', 'Value'], ['Follow-up After Days', 7]] }] }),
+  'Read Draft Ledger': ledger.map(() => ({ json: {}, binary: { data: {} } })), 'Parse Draft Ledger': ledger.map(d => ({ json: { data: d } })) })[0].json;
+const t15 = track([A('APP-TRK00001')]);
+assert.deepEqual(t15.self_tests.failed, [], 'WF15 self-tests'); assert.ok(t15.self_tests.total >= 20);
+const set = (p, id) => (p.patches.find(x => x.id === id) || { set: {} }).set;
+const p15 = track([
+  A('APP-TRK00001', { 'Submission Confirmation': 'Submitted via Portal' }),                                    // confirmed today -> Applied, follow-up +7
+  A('APP-TRK00002', { 'Application Status': 'Applied', 'Applied Date': TODAY - 10, 'Submission Confirmation': 'Submitted by Email' }), // overdue follow-up
+  A('APP-TRK00003', { 'Application Status': 'Applied', 'Applied Date': TODAY - 4, 'Submission Confirmation': 'Submitted by Email', 'Response Status': 'Interview', 'Interview Date': TODAY + 3 }),
+  A('APP-TRK00004', { 'Application Status': 'Applied', 'Applied Date': TODAY - 9, 'Submission Confirmation': 'Submitted via Portal', 'Response Status': 'Rejected' }),
+  A('APP-TRK00005', { 'Applied Date': TODAY - 1 }),                                                              // date without confirmation: not submitted
+  A('APP-TRK00006')],
+  [DH.map(h => ({ 'Application ID': 'APP-NEWVAC01', Company: 'Fiktiv APP-TRK00006', 'Job Title': 'Rolle', 'Document Version': 'v1', 'Delivery Method': 'PORTAL_APPLICATION',
+    'Application URL': 'https://syn.example/APP-TRK00006/', 'Validation Status': 'VALID', 'Review Decision': 'Approve' })[h] ?? '')]);
+assert.deepEqual([set(p15, 'APP-TRK00001')['Application Status'], set(p15, 'APP-TRK00001')['Applied Date'], set(p15, 'APP-TRK00001')['Follow-up Date'], set(p15, 'APP-TRK00001')['Delivery Channel']], ['Applied', TODAY, TODAY + 7, 'PORTAL']);
+assert.equal(set(p15, 'APP-TRK00002')['Tracking Status'], 'Follow-up Required'); assert.match(set(p15, 'APP-TRK00002')['Tracking Alert'], /^OVERDUE/);
+assert.equal(set(p15, 'APP-TRK00003')['Application Status'], 'Interview'); assert.equal(set(p15, 'APP-TRK00004')['Application Status'], 'Rejected');
+assert.match(set(p15, 'APP-TRK00005')['Tracking Alert'], /without Submission Confirmation/); assert.ok(!('Application Status' in set(p15, 'APP-TRK00005')));
+assert.deepEqual(p15.conflicts.map(c => c.application_id), ['APP-NEWVAC01'], 'same vacancy (URL) never added twice'); assert.ok(!p15.patches.some(x => x.create));
+assert.deepEqual(p15.stats, { 'Total submitted': 4, 'Waiting for response': 2, Interviews: 1, Rejections: 1, Offers: 0, 'Follow-ups due': 1, 'Response rate': 0.5, 'Interview rate': 0.25 }, 'Dashboard statistics');
+assert.throws(() => track([A('APP-TRK00001'), A('APP-TRK00001')]), /Duplicate Application IDs/);
+assert.throws(() => track([A('APP-TRK00001')], [], [{ schema: 'gmail-draft/v1' }, null]), /unreadable/);
+for (const k of Object.keys(p15.stats)) assert.ok(code('15', 'Layout Plan').includes(`'${k}'`), `Dashboard formula for ${k}`);
+
+// 8. Records exported by WF11 carry fingerprints the Node gate reproduces.
 const lib11 = vm.runInNewContext(code('11', 'Build Export Plan').split('// Build Export Plan (Workflow 11)')[0] + '\napprovalFingerprint', { unescape, encodeURIComponent });
 const rec = JSON.parse(readFileSync(new URL('../examples/applications/approval-vectors.json', import.meta.url), 'utf8')).approval_fingerprint[0].record;
 assert.equal(lib11(rec), nodeApproval(rec));
-console.log(`n8n-workflows tests ok (WF12 ${o12.passed}/${o12.total}, WF13 ${o13.passed}/${o13.total}, WF14 self-tests passed)`);
+// 9. n8n-sync (Step 12): production switches belong to live n8n (git keeps safe values, build keeps live values); a node added in
+// the repo whose credential does not exist yet is deployed without it; a live node unknown to the repo stops the build.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'sync-')), SID = '1' + 'A'.repeat(43);
+  try {
+    const fake = nn => { const w = JSON.parse(JSON.stringify(wf[nn]).replaceAll('SPREADSHEET_ID', SID).replace(/"WORKFLOW_(\d\d)"/g, '"Wf$1xxxxxxxxxxxx"'));
+      w.id = 'live' + nn; for (const n of w.nodes) for (const c of Object.values(n.credentials || {})) c.id = 'cred' + c.name.length; return w; };
+    for (const nn of WORKFLOWS) {
+      const w = fake(nn);
+      if (nn === '13') setSwitches('13', w, (k, [, prod]) => prod);
+      if (nn === '15') w.nodes = w.nodes.filter(n => n.name !== 'Get Gmail Thread' && n.name !== 'Any Sent Checks?' && n.name !== 'Sent Check Items');
+      writeFileSync(join(dir, nn + '.json'), JSON.stringify(w));
+    }
+    const b13 = fromLive('13', dir), sw = w => Object.fromEntries(w.nodes.find(n => n.name === 'Configuration').parameters.assignments.assignments.map(a => [a.name, a.value]));
+    assert.deepEqual([sw(b13).mode, sw(b13).dry_run, sw(b13).max_drafts, sw(b13).automatic_sending], ['REAL', false, 20, false], 'build keeps the live production switches');
+    assert.deepEqual([sw(sanitize(b13, '13')).mode, sw(sanitize(b13, '13')).dry_run], ['TEST', true], 'git always gets the safe values');
+    assert.ok(JSON.stringify(b13).includes(SID) && b13.id === 'live13');
+    const b15 = fromLive('15', dir), gm = b15.nodes.find(n => n.name === 'Get Gmail Thread');
+    assert.ok(gm && !gm.credentials, 'new Gmail node without a credential until it is created in n8n');
+    assert.equal(b15.nodes.find(n => n.name === 'Read Sheets').credentials.googleSheetsOAuth2Api.id, 'cred21');
+    const w11 = fake('11'); w11.nodes.push({ name: 'Live Only', type: 'n8n-nodes-base.noOp', parameters: {}, position: [0, 0] }); writeFileSync(join(dir, '11.json'), JSON.stringify(w11));
+    assert.throws(() => fromLive('11', dir), /live nodes not in/);
+    for (const [nn, keys] of Object.entries(SWITCHES)) for (const [k, [safe]] of Object.entries(keys)) assert.equal(cfg(nn)[k], safe, `repo WF${nn}.${k} is safe`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// WF07 (Step 12C): Manager titles judged by duties; seniority, leadership, >24 months and language checks unchanged.
+{
+  const config = cfg('07'), cv = { candidate_facts: { languages: [{ language: 'German', cefr_level: 'C1' }, { language: 'English', cefr_level: 'C1' }] }, review_flags: [] };
+  const decide = (title, description, aiLead = false, an = {}) => {
+    const nodes = { Configuration: J(config), 'Verify CV & Build Profile': J(cv), 'Detect Duplicates': J({ id: 'J', title, description, potentialDuplicates: [] }) };
+    const [rb] = run(code('07', 'Rule-Based Text Analysis'), nodes, J({ jobId: 'J' }));
+    const ai = { minimum_experience_years: rb.json.ruleBased.experience.mandatoryMin ?? null, leadership_requirements: aiLead ? [{ mandatory: true }] : [], required_languages: [], seniority_level: null };
+    return run(code('07', 'Decision Engine'), nodes, J({ ...rb.json, extracted: ai, analysis: { category: 'Email Marketing', emailMonthsCredited: 24, mandatory: [], ...an } }))[0].json.decision;
+  };
+  const D = 'Ihre Aufgaben: Versand von E-Mail-Kampagnen und Newslettern. Ihr Profil: mindestens 1 Jahr Berufserfahrung im E-Mail-Marketing.', T = 'E-Mail Marketing Manager (m/w/d)';
+  assert.equal(decide(T, D).decision, 'ELIGIBLE'); assert.match(decide(T, D).flags.join(), /individual contributor/);
+  assert.equal(decide(T, D + ' Idealerweise erste Führungserfahrung.').decision, 'MANUAL REVIEW');
+  assert.equal(decide(T, D + ' Sie haben Personalverantwortung für 3 Mitarbeiter.').decision, 'REJECT');
+  assert.equal(decide(T, D, true).decision, 'MANUAL REVIEW');
+  assert.equal(decide(T, D.replace('1 Jahr', '3 Jahre')).decision, 'REJECT');
+  assert.equal(decide(T, D.replace('mindestens 1 Jahr', 'mehrjährige')).decision, 'MANUAL REVIEW');
+  for (const t of ['Teamleitung E-Mail Marketing', 'Team Lead CRM', 'Head of CRM', 'Senior Email Marketing Manager']) assert.equal(decide(t, D).decision, 'REJECT', t);
+  assert.equal(decide('Newsletter Specialist', D + ' Englischkenntnisse auf C2-Niveau.').decision, 'MANUAL REVIEW');
+  assert.equal(decide(T, D + ' Wir blicken auf über 70 Jahre Erfahrung zurück.').decision, 'ELIGIBLE'); // company age is no requirement
+  // Step 12D calibration: no stated experience is no gap; mapped language levels vs the profile; only requirement-level AI gaps block.
+  const N = 'Ihre Aufgaben: Versand von E-Mail-Kampagnen und Newslettern.';
+  assert.equal(decide(T, N).decision, 'ELIGIBLE');
+  assert.equal(decide(T, N + ' Sehr gute Deutschkenntnisse.').decision, 'ELIGIBLE'); // C1 vs profile C1
+  assert.equal(decide(T, N + ' Deutsch auf Muttersprachniveau.').decision, 'MANUAL REVIEW'); // C2 > C1, never assumed
+  assert.equal(decide(T, N + ' Deutschkenntnisse erforderlich.').decision, 'MANUAL REVIEW'); // level not stated
+  assert.equal(decide(T, N, false, { unsupportedFacts: [{ field: 'responsibilities' }], classificationFlags: ['Marked optional by AI but not optional in the posting: X'] }).decision, 'ELIGIBLE');
+  assert.equal(decide(T, N, false, { unsupportedFacts: [{ field: 'mandatory_qualifications' }] }).decision, 'MANUAL REVIEW');
+  assert.equal(decide(T, N, false, { mandatory: [{ text: 'Studium Marketing', status: 'education', credit: 0 }] }).decision, 'MANUAL REVIEW'); // never invented
+  { const n = { Configuration: J(config), 'Verify CV & Build Profile': J(cv), 'Detect Duplicates': J({ id: 'J', title: T, description: N, potentialDuplicates: [] }) };
+    const [rb] = run(code('07', 'Rule-Based Text Analysis'), n, J({ jobId: 'J' }));
+    assert.equal(run(code('07', 'Decision Engine'), n, J({ ...rb.json, extracted: { minimum_experience_years: 3, leadership_requirements: [], required_languages: [] }, analysis: { mandatory: [] } }))[0].json.decision.decision, 'MANUAL REVIEW', 'AI-only years need a human'); }
+}
+
+console.log(`n8n-workflows tests ok (WF12 ${o12.passed}/${o12.total}, WF13 ${o13.passed}/${o13.total}, WF13 guard, WF14 self-tests, WF15 ${t15.self_tests.passed}/${t15.self_tests.total} + tracking/Dashboard + Gmail sent detection, n8n-sync switches)`);

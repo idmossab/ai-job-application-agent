@@ -97,7 +97,9 @@ const maxBatch = Math.min(Math.max(1, Number(cfg.max_batch) || 5), 5);
 const revocations = plan.revocations.slice(), dropped = [], keep = [];
 for (const rec of plan.exports) {
   const r = cur.get(rec.application_id);
-  const same = r && r['Human Decision'] === 'Approve' && r['Review Fingerprint'] === rec.approval.review_fingerprint &&
+  const pol = rec.approval.approved_via === 'auto-policy/v1' && rec.approval.policy; // automatic policy: the row must still be undecided and unchanged
+  const same = pol ? !!r && ['', 'Pending'].includes(String(r['Human Decision'] || '').trim()) && r['Review Fingerprint'] === pol.sheet_fingerprint &&
+    String(r['Selected Channel'] || '') === plan.selected[rec.application_id] : r && r['Human Decision'] === 'Approve' && r['Review Fingerprint'] === rec.approval.review_fingerprint &&
     r['Decision Date'] === rec.approval.approved_at && String(r['Selected Channel'] || '') === plan.selected[rec.application_id] && (!rec.manual_review || String(r['User Notes'] || '').trim() === rec.manual_review_ack);
   if (same) { keep.push(rec); continue; }
   dropped.push({ application_id: rec.application_id, reason: 'approval changed during export; re-checked next run' });
@@ -116,5 +118,11 @@ for (let i = 0; i < keep.length; i += maxBatch) {
 const W = String(cfg.worker_dir).replace(/\/$/, ''), R = String(cfg.revoked_dir).replace(/\/$/, '');
 const files1 = revocations.map(v => ({ path: R + '/' + v.application_id + '.json', content: JSON.stringify({ application_id: v.application_id, revoked_at: v.revoked_at, reason: v.reason }) + '\n' }))
   .concat(batches.map(b => ({ path: W + '/inbox/' + b.batch_id + '.json', content: b.body })));
+// Automatic policy decisions are recorded on their own, next to the batches (never in the Human Decision column).
+const PD = String(cfg.policy_dir || '/files/queue/policy').replace(/\/$/, '');
+for (const b of batches) for (const rec of keep.filter(x => b.application_ids.includes(x.application_id) && x.approval.approved_via === 'auto-policy/v1'))
+  files1.push({ path: PD + '/' + rec.application_id + '-' + stamp + '.json', content: JSON.stringify({ schema: 'auto-policy-decision/v1', application_id: rec.application_id,
+    decided_at: rec.approval.approved_at, recorded_at: plan.captured_at, decision: 'PREPARE_DOCUMENTS', rule: rec.approval.policy, approval_fingerprint: rec.approval.fingerprint,
+    review_fingerprint: rec.approval.review_fingerprint, recipient: rec.job.application_email, batch_id: b.batch_id }, null, 2) + '\n' });
 const files2 = batches.map(b => ({ path: W + '/inbox/' + b.batch_id + '.ready', content: b.sha256 }));
 return [{ json: { ...plan, revocations, dropped_at_recheck: dropped, batches: batches.map(({ body, ...b }) => b), files1, files2 } }];

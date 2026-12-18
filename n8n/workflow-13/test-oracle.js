@@ -17,6 +17,10 @@ t('combined CV + supporting PDF attached', R.E11.ok && JSON.stringify(R.E11.atta
 t('separate supporting document attached', R.E12.ok && JSON.stringify(R.E12.attachments) === '["cover-letter.pdf","cv.pdf","certificates.pdf"]', R.E12);
 t('documents generated for PORTAL never drafted', !R.E13.ok && /generated for PORTAL/.test(R.E13.reasons.join()), R.E13.reasons);
 t('combined rule needs one CV + supporting PDF', !R.E14.ok && /as one PDF/.test(R.E14.reasons.join()), R.E14.reasons);
+t('automatic policy approval drafted when enabled', R.E15.ok, R.E15.reasons);
+t('automatic policy approval ignored when auto_policy_enabled = false', !R.E16.ok && /final document approval/.test(R.E16.reasons.join()), R.E16.reasons);
+t('policy approval with changed documents rejected', !R.E17.ok && /final document approval/.test(R.E17.reasons.join()), R.E17.reasons);
+t('policy approval needs Workflow 12 AUTO_APPROVED', !R.E18.ok && /final document approval/.test(R.E18.reasons.join()), R.E18.reasons);
 t('existing draft is a duplicate', T.dup.created === 'DUPLICATE', T.dup);
 t('incomplete earlier attempt blocks', T.dup.pending === 'BLOCKED', T.dup);
 t('new key allowed', T.dup.fresh === 'NEW', T.dup);

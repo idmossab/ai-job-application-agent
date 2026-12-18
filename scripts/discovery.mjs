@@ -16,7 +16,7 @@ export function loadProfile(name = 'email-marketing') {
     keywords: [...p.search.keywords_direct, ...p.search.keywords_related],
     re: {
       prefilter: rx(p.search.prefilter_title), direct: rx(p.title.direct), related: rx(p.title.related),
-      exclude: rx(p.title.exclude), review: rx(p.title.review), incidental: rx(p.incidental), agency: rx(p.agency_boilerplate),
+      exclude: rx(p.title.exclude), review: rx(p.title.review), leadership: rx(p.leadership), incidental: rx(p.incidental), agency: rx(p.agency_boilerplate),
       strong: rxMap(p.signals.strong), medium: rxMap(p.signals.medium), avoid: rxMap(p.avoid_focus),
       legal: new RegExp(`^(${p.duplicates.legal_forms})$`, 'i'),
     },
@@ -60,8 +60,10 @@ export function scoreJob(prof, { title = '', description = '' }) {
   if (strong.length) reasons.push(`strong: ${strong.join(', ')}`);
   if (medium.length) reasons.push(`medium: ${medium.join(', ')}`);
   if (avoidDesc.length) reasons.push(`other focus: ${avoidDesc.join(', ')}`);
-  const review = keep && prof.re.review.test(title);
-  if (review) reasons.push('manager title: manual review');
+  // Manager titles are judged by duties: only a stated leadership duty sends them to manual review (Step 12C).
+  const review = keep && prof.re.review.test(title) && prof.re.leadership.test(description);
+  if (review) reasons.push('manager title with leadership duties: manual review');
+  else if (keep && prof.re.review.test(title)) reasons.push('manager title, no leadership: individual contributor');
   return { keep, match: keep ? cls : 'excluded', score, reasons, review };
 }
 

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { renderPdf } from './cover-letter.mjs';
 import { approvalFingerprint } from './application-docs.mjs';
-import { reviewFingerprint, reviewJob } from './approval-contract.mjs';
+import { reviewFingerprint, reviewJob, POLICY_VIA } from './approval-contract.mjs';
 import { once, CFG, claudeArgs, parseOneShot } from './claude-worker.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -194,7 +194,15 @@ out({ is_error: false, result: 'RESULT done' });
 
   if (process.env.WORKER_E2E === '1') {
     CFG.bin = join(process.env.HOME, '.local/bin/claude'); delete process.env.MOCK_MODE;
-    submit('b-e2e', [job('APP-E2E00001')]);
+    // WORKER_E2E_POLICY=1: the fictional job carries an automatic policy approval (Step 12) instead of a human one.
+    const e2e = job('APP-E2E00001');
+    if (process.env.WORKER_E2E_POLICY === '1') {
+      Object.assign(e2e, { manual_review: false, manual_review_ack: null, duplicate_status: 'NEW' });
+      Object.assign(e2e.review, { queue: 'READY_FOR_APPROVAL', matching_decision: 'ELIGIBLE', missing_mandatory_qualifications: [] });
+      e2e.approval = { ...e2e.approval, approved_via: POLICY_VIA, policy: { rule: POLICY_VIA, min_score: 85, score: 90, warnings: [], sheet_fingerprint: 'fp2-' + '0'.repeat(24) } };
+      e2e.approval.review_fingerprint = reviewFingerprint(reviewJob(e2e), e2e.approval.cv_sha256, e2e.profile_id); e2e.approval.fingerprint = approvalFingerprint(e2e);
+    }
+    submit('b-e2e', [e2e]);
     r = await once({ fixture: F });
     rep = report(r);
     console.log(JSON.stringify(rep, null, 2));

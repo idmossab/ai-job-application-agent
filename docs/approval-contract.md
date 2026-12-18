@@ -119,6 +119,39 @@ A record passes only if all of these hold (plus section 4a):
   `metadata.attachments` (generated earlier, e.g. Betzold) keep the four-file set and their document approval.
 - Vectors: `approval-vectors.json` → `delivery_channel`, `approved_requirements`.
 
+## 4b. Submitted applications (Step 11)
+
+An application whose Applications row shows a submission is never prepared for delivery again:
+- Submitted = Application Status matching `applied|sent|submitted|interview|rejected|offer|follow|closed|withdrawn`, a non-empty
+  Applied Date, a Submission Confirmation, or such a Tracking Status (Workflow 15 vocabulary).
+- Workflow 12 rejects it (Applications sheet status). Workflow 14 marks its `document-approval.json` as `SUBMITTED`
+  (kept as history, no longer `APPROVED`) and stops syncing its row.
+- Workflow 13 re-reads the live Applications sheet immediately before `users.drafts.create` (`Guard Submitted`) and drops
+  such drafts. This does not depend on `approval_files_enabled`, `document-approval.json` or the draft ledger.
+  No rows, or a missing `Application ID` / `Application Status` / `Applied Date` column, stops the run before any pending
+  marker or Gmail call. TEST-mode drafts use fictional ids and pass unless a row with that id is submitted.
+
+## 4c. Automatic policy approval (Step 12)
+
+Not a human approval and never written into a human column. Enabled only by `auto_policy_enabled` (WF11, WF12, WF13, WF14).
+
+- **Job (WF11)**: a Review Queue row with Human Decision Pending/empty whose fresh WF09 job passes `policyBlockers()`
+  (`scripts/approval-contract.mjs`, copies in WF11/WF12/WF14): queue `READY_FOR_APPROVAL`, matching `ELIGIBLE`, `cv_match_score ≥ 85`,
+  no missing mandatory qualifications, no review warnings (incl. daily capacity), `manual_review = false`, duplicate `NEW`, verified
+  e-mail route (with EMAIL and PORTAL available the policy chooses EMAIL), and the row's Review Fingerprint is one WF10 wrote for these
+  facts. Export record: `approval.approved_via = "auto-policy/v1"`, `approved_at` = first decision time (kept while the facts are
+  unchanged, so it is never re-exported), `approval.policy = { rule, min_score, score, sheet_fingerprint, warnings: [] }`. At most
+  `auto_policy_daily_limit` (20, a ceiling, never a quota) new policy exports per UTC day. Each export also writes `queue/policy/<APP-ID>-<stamp>.json`
+  (`auto-policy-decision/v1`). A later human decision or changed facts revoke it (section 5).
+- **Generation**: `application-docs.mjs check|render` re-run `policyBlockers()` on the record; German spelling (hunspell `de_DE`) is
+  mandatory for policy records.
+- **Documents (WF14)**: `policy-approval.json` (`policy-approval/v1`, `decision: AUTO_APPROVED`, `approval_fingerprint`, `documents_sha256`)
+  only for a valid EMAIL route without warnings whose Document Review row exists, has the current Document Fingerprint and is still
+  undecided. A human Review Decision, a validation change or disabling the policy marks it `REVOKED`; a submission marks it `SUBMITTED`.
+  `document-approval.json` (the human file) is never written by the policy.
+- **Delivery (WF12, WF13)**: `AUTO_APPROVED` requires the policy record, the matching `policy-approval.json`, the Document Review row
+  undecided and `auto_policy_enabled`; WF13 drafts it like a human-approved application (same checks, guard and daily limit).
+
 ## 5. Revocation
 
 The revocation file is `local-files/queue/revoked/<APP-ID>.json`

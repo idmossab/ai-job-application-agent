@@ -1,0 +1,12 @@
+# Hourly 08:00-20:00. The run exits at once when today is done, so later ticks only resume an interrupted or failed day.
+# Persistent=true: a tick missed while the PC was off runs right after login.
+[Unit]
+Description=AI Job Application Agent - daily run timer
+
+[Timer]
+OnCalendar=*-*-* 08..20:15
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

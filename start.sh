@@ -47,3 +47,14 @@ fi
 
 step 4/5 'Waiting for n8n, the bridge and the Ollama model'
 ui='http://localhost:5678'
+wait_for() { # name, command; up to 3 minutes
+  for _ in $(seq 1 90); do "${@:2}" >/dev/null 2>&1 && return 0; sleep 2; done
+  die "$1 is not ready. Check: docker compose logs --tail=40 n8n career-ops-bridge; systemctl status ollama"
+}
+wait_for n8n curl -fsS "$ui/healthz"
+wait_for Ollama curl -fsS http://127.0.0.1:11434/api/tags
+wait_for 'career-ops bridge' "${compose[@]}" exec -T n8n wget -qO- http://career-ops-bridge:3000/health
+
+step 5/5 'Ready'
+echo "n8n: $ui"
+if (( open_browser )) && command -v xdg-open >/dev/null; then xdg-open "$ui" >/dev/null 2>&1 || true; fi

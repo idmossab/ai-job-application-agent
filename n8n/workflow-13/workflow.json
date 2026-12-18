@@ -83,6 +83,24 @@
               "name": "draft_ledger_dir",
               "value": "/files/delivery/drafts",
               "type": "string"
+            },
+            {
+              "id": "aa2b37a0-a150-4bc6-b46d-c778422fc7b1",
+              "name": "auto_policy_enabled",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "02e8f28b-97ea-4f39-8551-9b2e1e871dd9",
+              "name": "daily_draft_limit",
+              "value": 20,
+              "type": "number"
+            },
+            {
+              "id": "6144042b-f5fc-4810-9ecf-2b52d373eb93",
+              "name": "timezone",
+              "value": "Africa/Casablanca",
+              "type": "string"
             }
           ]
         },
@@ -344,7 +362,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1100,
+        1760,
         760
       ],
       "parameters": {
@@ -357,7 +375,7 @@
       "type": "n8n-nodes-base.readWriteFile",
       "typeVersion": 1,
       "position": [
-        1320,
+        1980,
         760
       ],
       "parameters": {
@@ -373,7 +391,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1540,
+        2200,
         760
       ],
       "parameters": {
@@ -387,7 +405,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1760,
+        2420,
         760
       ],
       "credentials": {
@@ -412,7 +430,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1980,
+        2640,
         760
       ],
       "credentials": {
@@ -443,7 +461,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2200,
+        2860,
         760
       ],
       "parameters": {
@@ -457,7 +475,7 @@
       "type": "n8n-nodes-base.readWriteFile",
       "typeVersion": 1,
       "position": [
-        2420,
+        3080,
         760
       ],
       "parameters": {
@@ -473,7 +491,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2640,
+        3300,
         760
       ],
       "parameters": {
@@ -508,7 +526,7 @@
       ],
       "parameters": {
         "content": "### 1. Inputs (read-only)\nAuthenticated address, draft ledger, Workflow 12 delivery records, revocations, documents (SHA-256 of every file).",
-        "width": 2440,
+        "width": 3100,
         "height": 320,
         "color": 4
       }
@@ -523,7 +541,7 @@
         620
       ],
       "parameters": {
-        "content": "### 2. Validate & build\nPortal-only, missing or unverified recipients, hash mismatches, missing document approval and revoked approvals are rejected. MIME: UTF-8 headers (RFC 2047), text + HTML, two PDFs, base64url.",
+        "content": "### 2. Validate & build\nPortal-only, missing or unverified recipients, hash mismatches, missing document approval and revoked approvals are rejected. MIME: UTF-8 headers (RFC 2047), text + HTML, the version's PDF attachments, base64url.",
         "width": 700,
         "height": 320,
         "color": 6
@@ -539,8 +557,8 @@
         620
       ],
       "parameters": {
-        "content": "### 3. Create drafts (only when dry_run = false)\nPending marker first, then users.drafts.create, then re-read the new draft and write the ledger. A key in the ledger is never drafted again.",
-        "width": 2000,
+        "content": "### 3. Create drafts (only when dry_run = false)\nLive Applications check first (read-only): an application already submitted, answered or closed is never drafted, even without document-approval.json or draft ledger. Sheet not verifiable = nothing created. Then pending marker, users.drafts.create, re-read the new draft and write the ledger. A key in the ledger is never drafted again.",
+        "width": 2660,
         "height": 320,
         "color": 3
       }
@@ -551,7 +569,7 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        2580,
+        3240,
         620
       ],
       "parameters": {
@@ -559,6 +577,76 @@
         "width": 260,
         "height": 320,
         "color": 7
+      }
+    },
+    {
+      "id": "02fdf759-4110-4c9f-9895-65b672c9cd4d",
+      "name": "Read Applications Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        760
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&ranges=Applications&ranges=Blocklist",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {}
+      }
+    },
+    {
+      "id": "e6336cea-dd3e-40ce-a426-3419b9a52bfb",
+      "name": "Guard Submitted",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        760
+      ],
+      "parameters": {
+        "jsCode": "@file:guard-submitted.js"
+      }
+    },
+    {
+      "id": "e15ec8c2-fd7f-433c-8466-b3bccf153183",
+      "name": "Still Anything To Create?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        760
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d0d26f2d-e344-456a-9784-1dcabcbb0983",
+              "leftValue": "={{ $json.none !== true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       }
     }
   ],
@@ -739,7 +827,7 @@
       "main": [
         [
           {
-            "node": "Pending Markers",
+            "node": "Read Applications Status",
             "type": "main",
             "index": 0
           }
@@ -821,6 +909,46 @@
     },
     "Write Draft Ledger": {
       "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Applications Status": {
+      "main": [
+        [
+          {
+            "node": "Guard Submitted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard Submitted": {
+      "main": [
+        [
+          {
+            "node": "Still Anything To Create?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still Anything To Create?": {
+      "main": [
+        [
+          {
+            "node": "Pending Markers",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "Final Summary",

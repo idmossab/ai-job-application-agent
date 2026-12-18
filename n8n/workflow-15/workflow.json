@@ -1,0 +1,740 @@
+{
+  "name": "15 - Application Tracking",
+  "nodes": [
+    {
+      "id": "914c7eb5-1d0a-4970-8ddb-4b2a9cfe2d49",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "75823dad-2366-408e-96ff-6d75589fc45f",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "87a6f889-8b01-4074-a4c1-3c8e9ef2d3a4",
+              "name": "dry_run",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "e0a0446e-21a5-4480-adf8-690eb2afe272",
+              "name": "automatic_sending",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "dc650126-f63a-4042-8073-32806642d560",
+              "name": "timezone",
+              "value": "Africa/Casablanca",
+              "type": "string"
+            },
+            {
+              "id": "75e2aea9-1055-4dff-89b2-caeea6285985",
+              "name": "draft_ledger_dir",
+              "value": "/files/delivery/drafts",
+              "type": "string"
+            },
+            {
+              "id": "447a0ea9-5296-4994-aeef-3089f25be9fa",
+              "name": "gmail_sent_detection",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "95d96ecd-7fc6-4272-915e-51b1924fd76c",
+      "name": "Read Sheets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&ranges='Applications'&ranges='Document%20Review'&ranges='Review%20Queue'&ranges='Settings'&ranges=Dashboard!B19%3AD30",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": false
+      }
+    },
+    {
+      "id": "6e2f1155-d944-4801-a46a-ac02e48ac3da",
+      "name": "Read Layout",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID?fields=sheets(properties(sheetId%2Ctitle%2CgridProperties)%2CconditionalFormats%2CbasicFilter%2CbandedRanges)",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": false
+      }
+    },
+    {
+      "id": "dbebb034-5454-4bf3-bb0d-d166e1299940",
+      "name": "Read Draft Ledger",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        880,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.draft_ledger_dir }}/*.json",
+        "options": {}
+      }
+    },
+    {
+      "id": "7d298084-c94d-4371-ae82-08d155fdc8d2",
+      "name": "Parse Draft Ledger",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "id": "668becf3-fc5c-4bce-9e67-285167258984",
+      "name": "Build Tracking Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:build-tracking-plan.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "5fcc179f-d4a9-4ae8-a083-dd613a76b15b",
+      "name": "Layout Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:layout-plan.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "fe9065c4-5274-4b30-8272-ac5574e878c9",
+      "name": "Dry Run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "69154012-7f23-4d75-abc4-6e9c91c711d1",
+              "leftValue": "={{ $('Configuration').first().json.dry_run !== false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "eb7d08a8-e56d-439f-813e-3cd90d62651b",
+      "name": "Layout Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "23a2ea09-db0c-479b-9c23-418fee82735f",
+              "leftValue": "={{ $json.needed === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8da93038-d199-43fe-a663-85da0b420af2",
+      "name": "Apply Layout",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        80
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      }
+    },
+    {
+      "id": "b2674577-0dd3-4597-975e-c774996fca22",
+      "name": "Re-read Applications",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        160
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values/Applications?valueRenderOption=UNFORMATTED_VALUE",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": false
+      }
+    },
+    {
+      "id": "645603c7-abd5-45cc-8576-ea6cfa0d79be",
+      "name": "Guard Changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        160
+      ],
+      "parameters": {
+        "jsCode": "@file:guard-changes.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "229825c9-2a94-4dc5-b0fb-a4cf3a15e04d",
+      "name": "Anything To Write?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2860,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b4026d07-1de0-4b1d-9efe-1645f6511a4f",
+              "leftValue": "={{ $json.any === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ef3a001c-ccb8-482f-9a94-f787dd9cb6e4",
+      "name": "Write Changes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        80
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      }
+    },
+    {
+      "id": "83a5f9ec-55b1-4c74-9351-548c119542dd",
+      "name": "Read Back Applications",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        80
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values/Applications?valueRenderOption=UNFORMATTED_VALUE",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": false
+      }
+    },
+    {
+      "id": "fd60fc46-2946-4ea7-b493-216cfe967920",
+      "name": "Validate Sync",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        80
+      ],
+      "parameters": {
+        "jsCode": "@file:validate-sync.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "25660819-e9e8-4308-852a-c4764fe80fcd",
+      "name": "Final Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4400,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:final-summary.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "c85e984f-2135-4f7a-82b8-363dc11ce42d",
+      "name": "Sent Check Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:sent-check-items.js"
+      }
+    },
+    {
+      "id": "3281ebfd-61a2-4242-8da2-4022165cda2f",
+      "name": "Any Sent Checks?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aecc1435-3ec2-4cf9-9489-d160954e1caa",
+              "leftValue": "={{ $json.none !== true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9a830c04-9fb9-4956-857c-982c8ac1e83a",
+      "name": "Get Gmail Thread",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -160
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/threads/{{ $json.thread_id }}?format=metadata&metadataHeaders=To&metadataHeaders=From&metadataHeaders=Subject",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "options": {}
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "name": "Gmail metadata (read-only)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Read Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Sheets": {
+      "main": [
+        [
+          {
+            "node": "Read Layout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Layout": {
+      "main": [
+        [
+          {
+            "node": "Read Draft Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Draft Ledger": {
+      "main": [
+        [
+          {
+            "node": "Parse Draft Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Draft Ledger": {
+      "main": [
+        [
+          {
+            "node": "Sent Check Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Tracking Plan": {
+      "main": [
+        [
+          {
+            "node": "Layout Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Layout Plan": {
+      "main": [
+        [
+          {
+            "node": "Dry Run?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dry Run?": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Layout Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Layout Needed?": {
+      "main": [
+        [
+          {
+            "node": "Apply Layout",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Re-read Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Layout": {
+      "main": [
+        [
+          {
+            "node": "Re-read Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-read Applications": {
+      "main": [
+        [
+          {
+            "node": "Guard Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard Changes": {
+      "main": [
+        [
+          {
+            "node": "Anything To Write?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Write?": {
+      "main": [
+        [
+          {
+            "node": "Write Changes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Changes": {
+      "main": [
+        [
+          {
+            "node": "Read Back Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Back Applications": {
+      "main": [
+        [
+          {
+            "node": "Validate Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Sync": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sent Check Items": {
+      "main": [
+        [
+          {
+            "node": "Any Sent Checks?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Sent Checks?": {
+      "main": [
+        [
+          {
+            "node": "Get Gmail Thread",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Tracking Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Gmail Thread": {
+      "main": [
+        [
+          {
+            "node": "Build Tracking Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false
+}

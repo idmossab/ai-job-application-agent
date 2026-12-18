@@ -145,17 +145,18 @@ A required document that is missing, not `approved`, not a PDF or changed since 
 → one `cv-and-documents.pdf` (`pdfunite`, poppler); otherwise `cv.pdf` + `<type>.pdf`. `metadata.json` lists
 `delivery_channel`, ordered `attachments` and `supporting_documents`; Workflows 12–14 deliver exactly those files.
 
-## n8n workflows (09–14)
+## n8n workflows (09–15)
 
 The live n8n instance is the reference; nothing here writes to it. Code-node sources and a sanitized skeleton
 (no credential ids, no spreadsheet id) per workflow live in `n8n/workflow-NN/`.
 
 ```bash
 docker exec ai-job-agent-n8n n8n export:workflow --all --separate --pretty --output=/files/n8n/live-$(date +%Y%m%d)/
-# rename the six files to 09.json … 14.json, then:
+# rename the seven files to 09.json … 15.json, then:
 node scripts/n8n-sync.mjs extract      # live -> n8n/workflow-NN/*.js + workflow.json (review the git diff)
-node scripts/n8n-sync.mjs build        # live export + repo code -> local-files/n8n/import/NN.json (private, importable)
-node scripts/n8n-workflows.test.mjs    # static safety, helper copies, WF12-14 self-tests
+node scripts/n8n-sync.mjs build        # skeleton + code from git, ids/credentials from live -> local-files/n8n/import/NN.json (private)
+docker exec ai-job-agent-n8n n8n import:workflow --input=/files/n8n/import/NN.json   # one workflow, keeps its id; imported inactive
+node scripts/n8n-workflows.test.mjs    # static safety, helper copies, WF12-15 self-tests, WF13 submitted guard, WF15 tracking/Dashboard
 node scripts/wf11.test.mjs             # WF09 -> WF10 -> WF11 -> worker -> WF12, EMAIL and PORTAL, fictional
 ```
 
@@ -163,10 +164,11 @@ node scripts/wf11.test.mjs             # WF09 -> WF10 -> WF11 -> worker -> WF12,
 |---|---|
 | 09 | Review queues from discovery, duplicates (08), matching (07) and employer verification |
 | 10 | Review Queue sheet sync, approval rules, channel selection, attachment requirements |
-| 11 | Exports valid approvals to the Claude Worker inbox (approval contract v2) |
+| 11 | Exports valid approvals to the Claude Worker inbox (approval contract v2); with `auto_policy_enabled` also automatic policy approvals (section "Daily automation") |
 | 12 | Validates generated documents, routes EMAIL / PORTAL, writes the delivery ledger |
-| 13 | Gmail **drafts** for EMAIL applications only (never sends) |
-| 14 | Document Review tab: final human document approval (`document-approval.json`) |
+| 13 | Gmail **drafts** for EMAIL applications only (never sends), max 20 new per day (a ceiling, never a quota). Right before Gmail it re-reads the live Applications and Blocklist sheets: submitted, answered, closed, blocklisted or already-applied vacancies are never drafted; an unverifiable sheet stops the run |
+| 14 | Document Review tab: final human document approval (`document-approval.json`); automatic policy approval (`policy-approval.json`) for policy jobs; submitted applications keep their approval as history (`SUBMITTED`) |
+| 15 | Application Tracking: submission confirmations, Gmail Sent detection (read-only `gmail.metadata`), responses, follow-up dates, Dashboard statistics |
 
 Shared helpers are copied into several Code nodes (n8n cannot import); `n8n-workflows.test.mjs` fails when copies differ.
 Raw exports and import files stay in `local-files/n8n/` (git-ignored). Nothing in this repository sends email.
@@ -202,4 +204,75 @@ WORKER_E2E=1 node scripts/claude-worker.test.mjs            # plus one fictional
 
 systemd example (not enabled): `scripts/claude-worker.service`. Workflow 11 writes approved rows as batch files into
 `local-files/worker/inbox/` (approval contract v2, section 7). Both channels go through the same worker; the gate
-(`application-docs.mjs check|render`) decides per job. `REAL_GENERATION_ENABLED` stays false.
+(`application-docs.mjs check|render`) decides per job. `REAL_GENERATION_ENABLED` stays false; only `local-files/automation/config.json`
+`{"real_generation": true}` (written by `scripts/automation.mjs enable`) turns real generation on.
+
+## Daily automation (Step 12): you only click Send in Gmail
+
+Off until you enable it. Every day (systemd user timer, hourly 08:15–20:15, catches up after the PC was off):
+
+| Step | What | Reuses |
+|---|---|---|
+| services | Docker, Ollama, n8n, bridge, proxy; waits until ready | `start.sh --no-open` |
+| discovery | fresh German vacancies (Bundesagentur, Arbeitnow, Personio) | `scripts/job-pilot.mjs` |
+| verification | official vacancy page, EMAIL / PORTAL route, attachment rules | `scripts/employer-verification.mjs verify` |
+| WF10 (runs WF09, 08, 07) | duplicates and blocklist, local Ollama matching, ranked queues (verified e-mail first), Review Queue sheet | n8n CLI |
+| WF11 | human approvals **and** the automatic policy → worker inbox | n8n CLI |
+| worker | German letter and e-mail via `claude -p` on your Claude subscription (no API key, no paid fallback); facts, recipient, attachments, hashes and spelling validated | `scripts/claude-worker.mjs once` |
+| WF14 → WF12 | Document Review tab, `policy-approval.json`, delivery records | n8n CLI |
+| WF13 | real Gmail **drafts** with all required PDFs, max 20 per day, after a live re-check of submission status, duplicates, blocklist and document hashes | n8n CLI |
+| WF15 | Gmail Sent detection, responses, follow-up reminders after 10 days, Dashboard (runs even when an earlier step failed) | n8n CLI |
+
+Nothing is ever sent: no workflow calls `messages.send` or `drafts.send`, `automatic_sending` stays false, portal jobs are never
+submitted (they stay in the Review Queue as an optional manual queue), follow-ups are only flagged.
+
+**Automatic policy** (`auto-policy/v1`, [approval contract 4c](docs/approval-contract.md)): a job that nobody has decided (Pending) is
+prepared automatically only if it is ELIGIBLE, in READY_FOR_APPROVAL, scores **≥ 85**, has no mandatory gaps, no warnings, no manual
+review, duplicate status NEW and a verified e-mail route; at most 20 per day (best-ranked first; never a quota). Its documents are auto-approved only when every
+validation passed without warnings. The decision is recorded separately (`local-files/queue/policy/*.json`, `approved_via:
+auto-policy/v1`, `policy-approval.json`); Human Decision and Review Decision are never written. Any human decision (Approve, Skip,
+Block) always wins; everything else stays in manual review and the run continues.
+
+**Sent detection** (WF15): a draft counts as sent only when its Gmail thread holds a message labelled SENT (not DRAFT) to the drafted
+recipient with the drafted subject. Deleted, missing or unreadable drafts are never proof. Then Submission Confirmation = Submitted by
+Email, Applied Date = send date, follow-up date = +`Follow-up After Days` (Settings tab). A later received message (bounces excluded)
+sets Response Status = Response Received.
+
+Runs: one at a time (lock), finished steps are skipped on the next tick (resume after shutdown or crash), at most 3 failing runs per day,
+desktop notification on failure and "N new Gmail drafts ready". Logs: `local-files/logs/daily-<date>.log`, raw step output in
+`local-files/logs/runs/<date>/`. State: `node scripts/daily-run.mjs status`.
+
+Permissions (least privilege):
+- Gmail drafts (WF13, existing credential): `gmail.compose`.
+- Gmail Sent detection (WF15, new credential **"Gmail metadata (read-only)"**, generic Google OAuth2): `https://www.googleapis.com/auth/gmail.metadata`
+  only (labels and headers, no message bodies, no sending).
+- Google Sheets (existing credential). Claude Code CLI logged in with your claude.ai account.
+
+Activation (once, after your final validation):
+
+```bash
+sudo pacman -S hunspell-de                                   # German spelling check (required for automatic documents)
+# n8n: create credential "Gmail metadata (read-only)" (Google OAuth2 API, scope gmail.metadata), select it in WF15 "Get Gmail Thread"
+# Sheets: Settings tab "Follow-up After Days" = 10
+node scripts/automation.mjs status                            # switches + preflight
+node scripts/automation.mjs enable --confirm                  # backup export, WF11-WF15 to production, local config on
+mkdir -p ~/.config/systemd/user && cp scripts/systemd/job-agent-*.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now job-agent-services.service job-agent-daily.timer
+```
+
+Sub-workflows (Step 12D): the n8n 3.x CLI only calls a sub-workflow that is **published**, and always runs its published
+version. WF07, WF08 and WF09 (manual and sub-workflow triggers only, nothing scheduled) are therefore published; after any
+re-import of one of them run `docker exec ai-job-agent-n8n n8n publish:workflow --id=<id>` again (`automation.mjs status`
+preflight reports a stale or missing publish). Daily ceilings: 20 automatic approvals (WF11), 20 delivery records (WF12),
+20 Gmail drafts (WF13), worker 4 batches x 5 jobs; ceilings, never quotas. Employer verification reuses a record of the
+same vacancy for 3 days (`VERIFY_CACHE_DAYS`) and stops crawling after 20 minutes (`VERIFY_BUDGET_MIN`).
+
+Stop at any time: `node scripts/automation.mjs disable` (all switches back to safe values) and/or
+`systemctl --user disable --now job-agent-daily.timer`. Production values (repo always keeps the safe ones; `n8n-sync build`
+keeps whatever live has): WF11/WF12 `dry_run=false`, `auto_policy_enabled=true`; WF13 `mode=REAL`, `dry_run=false`, `max_drafts=20`;
+WF14 `approval_files_enabled=true`; WF15 `dry_run=false`, `gmail_sent_detection=true`.
+
+```bash
+node scripts/daily-run.test.mjs   # lock, resume, retries, notifications (fake steps)
+```
+

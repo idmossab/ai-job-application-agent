@@ -94,7 +94,9 @@ function evaluateReal(rec, byDir, ctx) {
   if (!/^APP-[A-Z0-9]{4,}$/.test(id) || !/^v\d+$/.test(ver)) { out.reasons.push('invalid application id or version'); return out; }
   const dir = ctx.appsDir + '/' + id + '/' + ver, f = byDir.get(dir) || {};
   const md = f['metadata.json'] && f['metadata.json'].json, da = f['document-approval.json'] && f['document-approval.json'].json;
+  const pa = f['policy-approval.json'] && f['policy-approval.json'].json;
   if (!md) { out.reasons.push('metadata.json missing'); return out; }
+  out.job = { company: (md.job && md.job.company) || '', title: (md.job && md.job.title) || '', job_url: (md.job && md.job.job_url) || '' };
   const d = rec.delivery || {}, to = String(d.to || '').trim(), att = attachmentsOf(md);
   if (md.delivery_channel && md.delivery_channel !== 'EMAIL') out.reasons.push('documents were generated for ' + md.delivery_channel + ', not for an e-mail application');
   if (!to) out.reasons.push('recipient missing');
@@ -115,7 +117,11 @@ function evaluateReal(rec, byDir, ctx) {
   if (JSON.stringify(d.attachments || []) !== JSON.stringify(att.map(n => dir + '/' + n))) out.reasons.push('delivery attachments differ from the validated documents');
   const daOk = da && da.application_id === id && da.version === ver && da.decision === 'APPROVED' && ISO_UTC.test(String(da.reviewed_at || '')) &&
     att.concat(BODY).every(n => f[n] && da.documents_sha256 && da.documents_sha256[n] === f[n].sha256);
-  if (!daOk) out.reasons.push('final document approval missing or invalid (document-approval.json)');
+  // Step 12: an automatic policy approval (Workflow 14 policy-approval.json, Workflow 12 AUTO_APPROVED) counts only while auto_policy_enabled.
+  const paOk = !daOk && ctx.autoPolicy === true && rec.document_review_status === 'AUTO_APPROVED' && pa && pa.schema === 'policy-approval/v1' && pa.application_id === id &&
+    pa.version === ver && pa.decision === 'AUTO_APPROVED' && pa.approval_fingerprint === (md.approval && md.approval.fingerprint) && ISO_UTC.test(String(pa.decided_at || '')) &&
+    att.concat(BODY).every(n => f[n] && pa.documents_sha256 && pa.documents_sha256[n] === f[n].sha256);
+  if (!daOk && !paOk) out.reasons.push('final document approval missing or invalid (document-approval.json or automatic policy-approval.json)');
   const rv = ctx.revoked.get(id);
   if (rv && String(rv.revoked_at) >= String((md.approval && md.approval.approved_at) || '')) out.reasons.push('approval revoked');
   if (!md.email_subject) out.reasons.push('subject missing');
@@ -165,10 +171,13 @@ if (cfg.mode === 'TEST') {
 } else {
   const revs = files('Load Revocations');
   if (revs.some(x => x.parse_error)) throw new Error('A revocation file is unreadable: nothing created.');
-  const ctx = { appsDir: String(cfg.applications_dir).replace(/\/$/, ''), revoked: new Map(revs.filter(x => x.json).map(x => [x.json.application_id, x.json])) };
+  const ctx = { autoPolicy: cfg.auto_policy_enabled === true, appsDir: String(cfg.applications_dir).replace(/\/$/, ''), revoked: new Map(revs.filter(x => x.json).map(x => [x.json.application_id, x.json])) };
   cands = files('Load Delivery Records').filter(x => x.json && x.json.schema === 'delivery-prepared/v1').map(x => evaluateReal(x.json, byDir, ctx));
 }
-const max = Math.max(0, Number(cfg.max_drafts) || 0), plan = [], records = [];
+// Daily limit (Step 12): drafts created or attempted today (cfg.timezone) count against daily_draft_limit; max_drafts caps one run.
+const dayOf = t => { const d = new Date(t); return isNaN(d) ? null : new Intl.DateTimeFormat('en-CA', { timeZone: cfg.timezone || 'UTC' }).format(d); };
+const today = dayOf(Date.now()), usedToday = new Set(ledger.filter(x => x.json && x.json.source === 'REAL' && (x.json.schema === 'gmail-draft/v1' ? dayOf(x.json.created_at) : dayOf(x.json.attempted_at)) === today).map(x => x.json.key)).size;
+const daily = Math.max(0, Number(cfg.daily_draft_limit) || 0), max = Math.max(0, Math.min(Number(cfg.max_drafts) || 0, cfg.mode === 'TEST' ? Infinity : daily - usedToday)), plan = [], records = [];
 for (const c of cands) {
   const r = { source: c.source, application_id: c.application_id || null, version: c.version || null, key: c.key || null, status: null, reasons: c.reasons.slice(),
     to: c.message ? c.message.to : null, subject: c.message ? c.message.subject : null };
@@ -178,11 +187,11 @@ for (const c of cands) {
     const st = dupState(c.key, created, pending);
     if (st === 'DUPLICATE') { r.status = 'DUPLICATE'; r.reasons.push('draft already created (draft ledger)'); }
     else if (st === 'BLOCKED') { r.status = 'BLOCKED'; r.reasons.push('an earlier attempt has no ledger entry: check Gmail Drafts manually before removing the pending marker'); }
-    else if (plan.length >= max) { r.status = 'OVER_LIMIT'; r.reasons.push('over max_drafts (' + max + ')'); }
+    else if (plan.length >= max) { r.status = 'OVER_LIMIT'; r.reasons.push('over the draft limit (max_drafts ' + cfg.max_drafts + ', daily_draft_limit ' + daily + ', created today ' + usedToday + ')'); }
     else {
       r.status = 'PLANNED';
       const m = buildMime(Object.assign({ key: c.key }, c.message));
-      plan.push({ key: c.key, source: c.source, application_id: c.application_id, version: c.version, to: c.message.to, subject: c.message.subject,
+      plan.push({ key: c.key, source: c.source, application_id: c.application_id, version: c.version, job: c.job || null, to: c.message.to, subject: c.message.subject,
         text: c.message.text, html: c.message.html, attachments: c.message.attachments.map(a => ({ name: a.name, sha256: a.sha256, bytes: a.bytes })),
         raw: m.raw, mime_bytes: Buffer.byteLength(m.mime) });
     }
@@ -205,22 +214,28 @@ const T = {};
     const hashes = {}; for (const n of att.concat(BODY)) hashes[n] = f[n].sha256;
     if (o.badHash) hashes['cv.pdf'] = sha('tampered');
     f['metadata.json'] = { dir, name: 'metadata.json', json: { application_id: id, version: 'v1', status: READY, sent: false, email_subject: 'Bewerbung als E-Mail-Marketing-Manager (m/w/d)',
-      approval: { approved_at: '2026-12-17T10:00:00Z' }, job: { application_email: 'jobs@fictional-company.example' }, files: hashes,
+      approval: { approved_at: '2026-12-17T10:00:00Z', fingerprint: 'afp-syn' }, job: { application_email: 'jobs@fictional-company.example' }, files: hashes,
       ...(o.att && { attachments: att, delivery_channel: o.channel || 'EMAIL', supporting_documents: (o.sup || []).map(type => ({ type })) }) } };
     if (!o.noDa) { const ds = {}; for (const n of att.concat(BODY)) ds[n] = f[n].sha256; f['document-approval.json'] = { dir, name: 'document-approval.json', json: { application_id: id, version: 'v1', decision: 'APPROVED', reviewed_at: '2026-12-17T12:00:00Z', documents_sha256: ds } }; }
+    if (o.policy) { const ds = {}; for (const n of att.concat(BODY)) ds[n] = o.policy === 'bad' ? sha('tampered') : f[n].sha256;
+      f['policy-approval.json'] = { dir, name: 'policy-approval.json', json: { schema: 'policy-approval/v1', application_id: id, version: 'v1', decision: 'AUTO_APPROVED', policy: 'auto-policy/v1',
+        approval_fingerprint: 'afp-syn', decided_at: '2026-12-17T12:00:00Z', documents_sha256: ds } }; }
     return [dir, f];
   };
-  const recOf = (id, o = {}) => ({ schema: 'delivery-prepared/v1', application_id: id, version: 'v1', route: o.route || 'EMAIL_APPLICATION',
+  const recOf = (id, o = {}) => ({ schema: 'delivery-prepared/v1', application_id: id, version: 'v1', route: o.route || 'EMAIL_APPLICATION', document_review_status: o.drs || 'APPROVED',
     delivery: { channel: o.channel === undefined ? 'EMAIL' : o.channel, required_documents: o.docs || ['cover_letter', 'cv'], required_rules: o.rules || [], verified_on: o.on || new Date().toISOString().slice(0, 10), to: o.to === undefined ? 'jobs@fictional-company.example' : o.to, attachments: (o.att || ATT).map(n => SD + '/' + id + '/v1/' + n) } });
   const cases = { E1: [{}, {}], E2: [{}, { route: 'PORTAL_APPLICATION' }], E3: [{}, { to: null }], E4: [{}, { to: 'guess@fictional-company.example' }],
     E5: [{ noDa: true }, {}], E6: [{ badHash: true }, {}], E7: [{}, {}], E8: [{}, { docs: ['cover_letter', 'cv', 'certificates'] }], E9: [{}, { channel: null }], E10: [{}, { on: '2026-01-01' }],
     E11: [{ att: ['cover-letter.pdf', 'cv-and-documents.pdf'], sup: ['certificates'] }, { att: ['cover-letter.pdf', 'cv-and-documents.pdf'], docs: ['certificates', 'cover_letter', 'cv'], rules: ['combined_supporting_pdf'] }],
     E12: [{ att: ['cover-letter.pdf', 'cv.pdf', 'certificates.pdf'], sup: ['certificates'] }, { att: ['cover-letter.pdf', 'cv.pdf', 'certificates.pdf'], docs: ['certificates', 'cover_letter', 'cv'] }],
     E13: [{ att: ['cover-letter.pdf', 'cv.pdf'], channel: 'PORTAL' }, { att: ['cover-letter.pdf', 'cv.pdf'] }],
-    E14: [{ att: ['cover-letter.pdf', 'cv.pdf', 'certificates.pdf'], sup: ['certificates'] }, { att: ['cover-letter.pdf', 'cv.pdf', 'certificates.pdf'], docs: ['certificates', 'cover_letter', 'cv'], rules: ['combined_supporting_pdf'] }] };
+    E14: [{ att: ['cover-letter.pdf', 'cv.pdf', 'certificates.pdf'], sup: ['certificates'] }, { att: ['cover-letter.pdf', 'cv.pdf', 'certificates.pdf'], docs: ['certificates', 'cover_letter', 'cv'], rules: ['combined_supporting_pdf'] }],
+    // Step 12 automatic policy: policy-approval.json instead of document-approval.json
+    E15: [{ noDa: true, policy: 'ok' }, { drs: 'AUTO_APPROVED' }], E16: [{ noDa: true, policy: 'ok' }, { drs: 'AUTO_APPROVED' }],
+    E17: [{ noDa: true, policy: 'bad' }, { drs: 'AUTO_APPROVED' }], E18: [{ noDa: true, policy: 'ok' }, { drs: 'PENDING_HUMAN_REVIEW' }] };
   const byDirS = new Map(Object.entries(cases).map(([t, [fo]]) => mkFiles('APP-SYN' + t, fo)));
-  const ctxS = { appsDir: SD, revoked: new Map([['APP-SYNE7', { revoked_at: '2026-12-17T11:00:00Z' }]]) };
-  T.real = Object.fromEntries(Object.entries(cases).map(([t, [, ro]]) => { const e = evaluateReal(recOf('APP-SYN' + t, ro), byDirS, ctxS); return [t, { ok: !!e.ok, reasons: e.reasons, attachments: e.message ? e.message.attachments.map(a => a.name) : null }]; }));
+  const ctxS = { autoPolicy: true, appsDir: SD, revoked: new Map([['APP-SYNE7', { revoked_at: '2026-12-17T11:00:00Z' }]]) };
+  T.real = Object.fromEntries(Object.entries(cases).map(([t, [, ro]]) => { const e = evaluateReal(recOf('APP-SYN' + t, ro), byDirS, t === 'E16' ? Object.assign({}, ctxS, { autoPolicy: false }) : ctxS); return [t, { ok: !!e.ok, reasons: e.reasons, attachments: e.message ? e.message.attachments.map(a => a.name) : null }]; }));
   T.dup = { created: dupState('k1', new Set(['k1']), new Set()), pending: dupState('k2', new Set(), new Set(['k2'])), fresh: dupState('k3', new Set(), new Set()) };
   const subj = 'Bewerbung als E-Mail-Marketing-Manager (m/w/d) – Größe äöüß ÄÖÜ';
   const enc = encodeHeader(subj), m = buildMime({ key: 'syn', to: 'a@fictional.example', subject: subj, text: 'Grüße\nTest', html: '<p>Grüße</p>',

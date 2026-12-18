@@ -107,6 +107,28 @@ assert.equal(down.status, 'UNREACHABLE'); // host skipped after the first refusa
 const none = await verifyJob({ ...job, description: 'kein Link' }, { fetchPage, now: seq, confirm: async () => ({ verdict: 'no_board' }) });
 assert.equal(none.status, 'NOT_FOUND'); assert.equal(none.application_emails.length, 0); assert.ok(none.notes.some((n) => /nothing guessed/.test(n)));
 
+// 7b. Step 12D: employer-published posting (BA) states the address; accepted only on the answered official employer domain.
+{
+  const ba = { ...job, source: 'arbeitsagentur', job_url: 'https://www.arbeitsagentur.de/jobsuche/jobdetail/10000-1-S', description_complete: true };
+  const home = { 'https://www.fiktiv-schulbedarf.de/': page({ h1: 'Fiktiv Schulbedarf', body: '' }) };
+  const fp = async (url) => (home[url] ? { ok: true, status: 200, html: home[url], url } : { ok: false, status: 404 });
+  const txt = (x) => `Ihre Aufgaben: E-Mail-Kampagnen. Mehr unter https://www.fiktiv-schulbedarf.de/ ${x}`;
+  const ok = await verifyJob({ ...ba, description: txt('Bitte senden Sie Ihre Bewerbung per E-Mail an bewerbung@fiktiv-schulbedarf.de.') }, { fetchPage: fp, now: seq });
+  assert.equal(ok.status, 'VERIFIED'); assert.equal(ok.discovered_via, 'authoritative_posting'); assert.equal(ok.route, 'EMAIL'); assert.equal(ok.queue, 'email');
+  assert.equal(ok.vacancy.match.level, 'VERIFIED'); assert.equal(ok.vacancy.url, ba.job_url); assert.equal(ok.application_emails[0].domain_matches_employer, true);
+  const foreign = await verifyJob({ ...ba, description: txt('Bitte senden Sie Ihre Bewerbung per E-Mail an jobs@anderer-betrieb.de.') }, { fetchPage: fp, now: seq });
+  assert.equal(foreign.status, 'NOT_FOUND'); // never a guessed or foreign domain
+  const agency = await verifyJob({ ...ba, description: txt('Für unseren Kunden suchen wir. Bitte senden Sie Ihre Bewerbung per E-Mail an bewerbung@fiktiv-schulbedarf.de.') }, { fetchPage: fp, now: seq });
+  assert.equal(agency.status, 'NOT_FOUND');
+  assert.equal((await verifyJob({ ...ba, agency: true, description: txt('Bitte senden Sie Ihre Bewerbung per E-Mail an bewerbung@fiktiv-schulbedarf.de.') }, { fetchPage: fp, now: seq })).status, 'NOT_FOUND'); // BA flag: staffing agency
+  const refusedTxt = await verifyJob({ ...ba, description: txt('Bitte senden Sie Ihre Bewerbung per E-Mail an bewerbung@fiktiv-schulbedarf.de. Bewerbungen per E-Mail können wir leider nicht berücksichtigen, bitte nur über unser Portal.') }, { fetchPage: fp, now: seq });
+  assert.notEqual(refusedTxt.preferred_channel, 'EMAIL'); // portal-only instruction is never overridden
+  const aggregator = await verifyJob({ ...ba, source: 'arbeitnow', job_url: 'https://www.arbeitnow.com/jobs/x', description: txt('Bitte senden Sie Ihre Bewerbung per E-Mail an bewerbung@fiktiv-schulbedarf.de.') }, { fetchPage: fp, now: seq });
+  assert.equal(aggregator.status, 'NOT_FOUND');
+  const down2 = await verifyJob({ ...ba, description: txt('Bitte senden Sie Ihre Bewerbung per E-Mail an bewerbung@fiktiv-schulbedarf.de.') }, { fetchPage: async () => ({ ok: false, status: 503 }), now: seq });
+  assert.notEqual(down2.status, 'VERIFIED'); // official site must answer
+}
+
 // 8. Summary: per-source email rates and separate queues; already-applied jobs never re-enter a queue.
 const s = summarize([{ ...rec, channel_guard: { already_applied: false } }, { ...rec, application_id: 'APP-FIKTIV02', channel_guard: { already_applied: true } },
   { ...none, discovered_via: null }]);

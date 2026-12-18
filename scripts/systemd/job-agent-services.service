@@ -1,0 +1,14 @@
+# Starts n8n, the career-ops bridge and the Ollama proxy after login (docker.service and ollama.service are system units, enabled at boot).
+[Unit]
+Description=AI Job Application Agent - services after login
+After=default.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=%h/Desktop/ai-job-application-agent
+ExecStart=/usr/bin/bash start.sh --no-open
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=default.target

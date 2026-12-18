@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { generate, wordCount, esc } from './cover-letter.mjs';
 import { internalTerms, RULES } from './ai-cover-letter.mjs';
-import { approvalFingerprint, reviewFingerprint, reviewJob, needsAck, APP_ID, ACK, OK_DUP, MAX_AGE_DAYS, ISO_UTC, REVIEW_FP, APPROVED_VIA, deliveryChannel, approvedRequirements, supportingTypes, SUPPORTED_RULES } from './approval-contract.mjs';
+import { approvalFingerprint, reviewFingerprint, reviewJob, needsAck, APP_ID, ACK, OK_DUP, MAX_AGE_DAYS, ISO_UTC, REVIEW_FP, APPROVED_VIA, POLICY_VIA, policyBlockers, deliveryChannel, approvedRequirements, supportingTypes, SUPPORTED_RULES } from './approval-contract.mjs';
 export { approvalFingerprint };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -91,7 +91,9 @@ export function checkRecord(rec, { now = Date.now(), seen = new Set() } = {}) {
   if (typeof rec.manual_review !== 'boolean') r.push('manual_review flag missing');
   else if (rec.manual_review !== needsAck(reviewJob(rec))) r.push('manual_review flag does not match the review queue and matching decision');
   else if (rec.manual_review && !ACK.test(str(rec.manual_review_ack))) r.push('manual review not acknowledged (manual_review_ack must start with "ACKNOWLEDGED:" and give a reason)');
-  if (a.approved !== true || a.approved_via !== APPROVED_VIA || !ISO_UTC.test(a.approved_at || '') || !/^[0-9a-f]{64}$/.test(a.cv_sha256 || '')
+  // Human approval (Review Queue) or the automatic policy (Step 12), which is re-checked here on the record itself.
+  if (a.approved_via === POLICY_VIA) for (const w of policyBlockers(rec)) r.push('automatic policy: ' + w);
+  if (a.approved !== true || ![APPROVED_VIA, POLICY_VIA].includes(a.approved_via) || !ISO_UTC.test(a.approved_at || '') || !/^[0-9a-f]{64}$/.test(a.cv_sha256 || '')
     || !REVIEW_FP.test(a.review_fingerprint || '') || !str(a.fingerprint)) r.push('explicit approval data missing');
   else {
     if (a.review_fingerprint !== reviewFingerprint(reviewJob(rec), a.cv_sha256, rec.profile_id)) r.push('review fingerprint mismatch: job facts, CV or profile differ from what was reviewed');
@@ -167,6 +169,30 @@ export function check(queuePath) {
 const PICK = new Set(['cefr_level', 'language_certificate', 'visa_or_work_permit', 'github_or_portfolio', 'internal_score_or_review',
   'internal_only_fact', 'leadership', 'achievement_claim', 'manager_or_title_claim', 'current_email_work', 'informal_address',
   'generic_opener', 'buzzword', 'exclamation']);
+// Spelling (Step 12): hunspell with the German dictionary. Words of the posting, the profile and the personal data count as known.
+// Returns null when hunspell or the dictionary is missing (then automatic policy documents fail; human-approved ones are unchanged).
+// German compounds and derivations missing from the dictionary (Kampagnenplanung, Zustellbarkeit) count as correct when every part
+// is a known word: hyphen parts, one split with an optional linking s/es/n/en/e, or a -keit/-heit/-ung/-lich/-ig suffix on a known stem.
+export function spelling(text, known) {
+  const unknown = s => new Set(execFileSync(env.SPELL_BIN || 'hunspell', ['-d', env.SPELL_DICT || 'de_DE', '-i', 'utf-8', '-l'], { input: s, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 20000 })
+    .split('\n').map(w => w.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).filter(Boolean));
+  let bad;
+  try { bad = [...unknown(text)].filter(w => !known.has(w.toLowerCase())); } catch { return null; }
+  if (!bad.length) return [];
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  const options = t => {
+    const o = [[t]];
+    for (let i = 3; i <= t.length - 3; i++) for (const l of [t.slice(0, i), ...['s', 'es', 'n', 'en', 'e'].filter(f => t.slice(0, i).endsWith(f) && i - f.length >= 3).map(f => t.slice(0, i - f.length))])
+      for (const r of [cap(t.slice(i)), t.slice(i)]) o.push([l, r]);
+    const m = /^(.{3,}?)(keit|heit|ung|lich|ig)$/.exec(t); if (m) o.push([m[1]]);
+    return o;
+  };
+  const plans = bad.map(w => w.split('-').filter(Boolean).map(options)), cands = [...new Set(plans.flat(3))];
+  let miss; try { miss = unknown(cands.join('\n')); } catch { return null; }
+  const ok = p => !miss.has(p) || known.has(p.toLowerCase()) || /^[A-ZÄÖÜ0-9]{2,5}$/.test(p); // abbreviations: KI, CRM, SEO
+  return bad.filter((w, i) => !plans[i].every(opts => opts.some(parts => parts.every(ok))));
+}
+
 export function validateDraft(draft, { merged, personal, rec }) {
   const issues = [], add = (level, id, detail = '') => issues.push({ level, id, detail: String(detail).slice(0, 160) });
   const body = Array.isArray(draft?.cover_letter?.body) ? draft.cover_letter.body.map(str).filter(Boolean) : [];
@@ -194,6 +220,10 @@ export function validateDraft(draft, { merged, personal, rec }) {
   const ls = new Set(sentences(lt).map(norm));
   for (const s of sentences(mail.join(' '))) if (ls.has(norm(s))) add('error', 'email_repeats_letter', s);
   if (!rec.job.contact_person && /\b(Frau|Herr) [A-ZÄÖÜ]/.test(all)) add('error', 'invented_recipient', 'no contact_person in queue');
+  const known = new Set(JSON.stringify([merged.profile, personal, rec.job.company, rec.job.title, rec.job.description]).toLowerCase().match(/[\p{L}\p{N}-]+/gu) || []);
+  const typos = spelling(all, known);
+  if (typos === null) { if (rec.approval && rec.approval.approved_via === POLICY_VIA) add('error', 'spellcheck_unavailable', 'install the German hunspell dictionary (hunspell-de)'); }
+  else for (const w of typos) add('error', 'spelling', w);
   return { letter_words: lw, email_words: ew, issues, errors: issues.filter(i => i.level === 'error').length };
 }
 

@@ -17,7 +17,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sha = b => createHash('sha256').update(b).digest('hex');
 const T = mkdtempSync(join(tmpdir(), 'wf11-')), F = join(T, 'fx'), LF = join(F, 'lf'), EX = join(ROOT, 'examples/applications');
 try {
-  const [w09, w10, w11, w12] = ['09', '10', '11', '12'].map(skeleton);
+  const [w09, w10, w11, w12, w14] = ['09', '10', '11', '12', '14'].map(skeleton);
   const code = (wf, name) => wf.nodes.find(n => n.name === name).parameters.jsCode;
 
   // Static checks of the built workflow.
@@ -60,7 +60,7 @@ try {
     const r08 = { current: { jobs: ids.map(id => ({ application_id: id, classification: specs[id].cls || 'NEW', reason: 'fixture', matched_historical_id: null, historical_status: null, warnings: [] })) },
       settings: { 'Daily Application Limit': '50' }, history: { applied_dates: {} } };
     for (const id of ids) if (['NEW', 'EXISTING_UNSENT'].includes(specs[id].cls || 'NEW')) { m07.totals.input++;
-      m07[specs[id].dec || 'ELIGIBLE'].push({ application_id: id, job_id: `fixture:${id}`, score: specs[id].dec ? 80 : 90, category: 'Email Marketing', matchedSkills: ['newsletter'],
+      m07[specs[id].dec || 'ELIGIBLE'].push({ application_id: id, job_id: `fixture:${id}`, score: specs[id].score ?? (specs[id].dec ? 80 : 90), category: 'Email Marketing', matchedSkills: ['newsletter'],
         missingMandatorySkills: specs[id].missing || [], mainReason: 'fixture', potentialDuplicates: [] }); }
     // Employer verification (fictional): every job verified; default route EMAIL, else PORTAL or BOTH, with attachment facts.
     const records = jobs.map(j => { const route = specs[j.application_id].route || 'EMAIL', mail = route !== 'PORTAL';
@@ -96,13 +96,14 @@ try {
 
   // WF11 run: ledger from the fixture worker dirs, files written as the n8n Write node would.
   const W = join(F, 'worker');
-  const local = p => p.startsWith('/files/worker/') ? join(W, p.slice(14)) : p.startsWith('/files/queue/revoked/') ? join(LF, 'queue/revoked', p.slice(21)) : assert.fail('path outside the worker/revoked dirs: ' + p);
+  const local = p => p.startsWith('/files/worker/') ? join(W, p.slice(14)) : p.startsWith('/files/queue/revoked/') ? join(LF, 'queue/revoked', p.slice(21)) : p.startsWith('/files/queue/policy/') ? join(LF, 'queue/policy', p.slice(20)) : assert.fail('path outside the worker/revoked dirs: ' + p);
   const filesIn = (dirs, re) => dirs.flatMap(d => (existsSync(join(W, d)) ? readdirSync(join(W, d)).filter(f => re.test(f)).map(f => join(W, d, f)) : []));
   const readNode = paths => paths.length ? paths.map(p => ({ json: {}, binary: { data: { fileName: p.split('/').pop() } } })) : [{ json: {} }];
   const parseNode = paths => paths.length ? paths.map(p => ({ json: { data: JSON.parse(readFileSync(p, 'utf8')) } })) : [{ json: { error: 'No binary data' } }];
-  const wf11 = (summary, { dry = false, hook, crashBeforeMarkers } = {}) => {
+  const wf11 = (summary, { dry = false, hook, crashBeforeMarkers, auto = false, limit = 20 } = {}) => {
     clock += 60e3;
-    const cfg = { dry_run: dry, worker_dir: '/files/worker', revoked_dir: '/files/queue/revoked', max_batch: 5, max_age_days: 14, captured_at: iso() };
+    const cfg = { dry_run: dry, worker_dir: '/files/worker', revoked_dir: '/files/queue/revoked', max_batch: 5, max_age_days: 14, captured_at: iso(),
+      auto_policy_enabled: auto, auto_policy_daily_limit: limit, policy_dir: '/files/queue/policy' };
     const claimed = filesIn(['processing', 'completed'], /\.json$/), inbox = filesIn(['inbox'], /\.json$/), markers = filesIn(['inbox'], /\.ready$/);
     const n = { Configuration: J(cfg), 'Run Review Queue (Workflow 09)': J(summary), 'Hash CV (SHA-256)': J({ cvSha256: cv }), 'Read Review Queue': rows(),
       'Read Claimed Batches': readNode(claimed), 'Parse Claimed Batches': parseNode(claimed), 'Read Inbox Batches': readNode(inbox), 'Parse Inbox Batches': parseNode(inbox), 'Read Ready Markers': readNode(markers) };
@@ -267,6 +268,62 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   assert.equal(routed['APP-CHP0001'].route, 'PORTAL_APPLICATION', JSON.stringify(routed['APP-CHP0001'].reasons));
   assert.equal(routed['APP-CHB0001'].route, 'PORTAL_APPLICATION', JSON.stringify(routed['APP-CHB0001'].reasons));
   assert.deepEqual(routed['APP-CHP0001'].warnings.filter(w => /add them manually/.test(w)), [], 'certificates delivered in the combined PDF');
+
+  // Step 12 automatic policy: an undecided verified-EMAIL job (ELIGIBLE, score >= 85, no gaps, no warnings) is exported as
+  // auto-policy/v1 without touching the human columns; score 84, mandatory gaps and portal-only stay for a human; a human Skip wins.
+  human('APP-Z00001', 'Skip'); // keeps the next scenario's human approval separate
+  const spell = join(T, 'spell.sh'); writeFileSync(spell, '#!/bin/sh\ncat >/dev/null\n', { mode: 0o755 }); process.env.SPELL_BIN = spell; // no German dictionary in tests
+  mkdirSync(join(LF, 'queue/policy'), { recursive: true });
+  Object.assign(specs, { 'APP-POL0001': {}, 'APP-POL0002': { score: 84 }, 'APP-POL0003': { route: 'PORTAL' }, 'APP-POL0004': { missing: ['Führerschein Klasse B'] }, 'APP-POL0005': {} });
+  summary = wf09(specs);
+  wf10(summary);
+  const polIds = x => x.batches.flatMap(b => b.application_ids).filter(id => id.startsWith('APP-POL'));
+  assert.deepEqual(polIds(wf11(summary)), [], 'policy disabled: nothing without a human');
+  s = wf11(summary, { auto: true, limit: 1 });
+  assert.deepEqual(polIds(s), ['APP-POL0001'], JSON.stringify(s.stats.auto_policy));
+  const nq = Object.fromEntries(s.stats.auto_policy.not_qualified.map(x => [x.application_id, x.reasons.join('; ')]));
+  assert.match(nq['APP-POL0005'], /daily automatic limit/); assert.ok(!nq['APP-POL0002'] || /score 84/.test(nq['APP-POL0002']));
+  for (const id of ['APP-POL0002', 'APP-POL0003', 'APP-POL0004']) assert.ok(!polIds(s).includes(id), id + ' stays in manual review');
+  assert.ok(sheet.filter(r => /^APP-POL/.test(r['Application ID'])).every(r => r['Human Decision'] === 'Pending' && !r['Decision Date']), 'human columns untouched');
+  const pf = readdirSync(join(LF, 'queue/policy')), pol = JSON.parse(readFileSync(join(LF, 'queue/policy', pf[0]), 'utf8'));
+  assert.deepEqual([pf.length, pol.schema, pol.application_id, pol.rule.score, pol.rule.warnings], [1, 'auto-policy-decision/v1', 'APP-POL0001', 90, []], 'policy decision recorded separately');
+  const polRec = JSON.parse(readFileSync(join(W, 'inbox', s.batches.find(b => b.application_ids.includes('APP-POL0001')).batch_id + '.json'), 'utf8')).queue.jobs[0];
+  assert.deepEqual([polRec.approval.approved_via, polRec.manual_review, polRec.review.queue], ['auto-policy/v1', false, 'READY_FOR_APPROVAL']);
+  assert.deepEqual(polIds(wf11(summary, { auto: true, limit: 1 })), [], 'same day: limit used, POL0001 not exported twice');
+  await drain();
+  assert.equal(last('APP-POL0001'), 'documents_ready', 'worker generates for a policy approval');
+  // WF12: verified e-mail route; documents wait for Workflow 14's policy-approval.json, then AUTO_APPROVED (only while enabled, a human decision wins).
+  const md0 = JSON.parse(readFileSync(join(F, 'out', 'APP-POL0001', 'v1/metadata.json'), 'utf8'));
+  const route12 = (auto, docRows = []) => run(code(w12, 'Evaluate & Route'), { ...n12, Configuration: J({ ...n12.Configuration[0].json, auto_policy_enabled: auto }),
+    'Load Worker Files': J({ files: loadDir(join(W, 'completed')) }), 'Load Application Files': J({ files: loadDir(join(F, 'out')) }), 'Read Review Queue': rows(), 'Read Document Review': docRows.map(json => ({ json })) })[0].json.records.find(x => x.application_id === 'APP-POL0001');
+  let p12 = route12(true);
+  assert.deepEqual([p12.route, p12.document_review_status, p12.delivery_ready], ['EMAIL_APPLICATION', 'PENDING_POLICY', false], JSON.stringify(p12.reasons));
+  const afp = code(w14, 'Approval File Plan').split('// Approval File Plan (Workflow 14)')[0];
+  const names = md0.attachments.concat(['email.txt', 'email.html']), hashes = Object.fromEntries(names.map(n => [n, sha(readFileSync(join(F, 'out', 'APP-POL0001', 'v1', n)))]));
+  const dPol = { id: 'APP-POL0001', ver: 'v1', auto: true, submitted: false, valid: true, route: 'EMAIL_APPLICATION', warnings: 0, approval_fp: md0.approval.fingerprint, names, hashes, fp: 'dfp1-syn', dir: join(F, 'out', 'APP-POL0001', 'v1') };
+  const plan14 = (d, rows14, on = true) => JSON.parse(JSON.stringify(vm.runInNewContext(`${afp}; approvalPlan(d, rows, '2026-12-18T09:00:00Z', on)`, { d: [d], rows: rows14, on })));
+  const docRow = dec => ({ 'Application ID': 'APP-POL0001', 'Document Version': 'v1', 'Review Decision': dec, 'Document Fingerprint': 'dfp1-syn' });
+  assert.equal(plan14(dPol, [docRow('Pending')], false).writes.length, 0, 'WF14 writes nothing while the policy is disabled');
+  assert.equal(plan14({ ...dPol, warnings: 1 }, [docRow('Pending')]).writes.length, 0, 'warnings need a human');
+  assert.equal(plan14(dPol, [docRow('Skip')]).writes.length, 0, 'human decision wins');
+  const w14p = plan14(dPol, [docRow('Pending')]).writes;
+  assert.deepEqual(w14p.map(w => [w.kind, w.path.split('/').pop()]), [['POLICY', 'policy-approval.json']]);
+  writeFileSync(w14p[0].path, JSON.stringify(w14p[0].json));
+  assert.equal(plan14({ ...dPol, existing_policy: w14p[0].json }, [docRow('Pending')]).writes.length, 0, 'unchanged policy approval not rewritten');
+  p12 = route12(true, [docRow('Pending')]);
+  assert.equal(route12(true).document_review_status, 'PENDING_POLICY', 'not yet in the Document Review tab');
+  assert.deepEqual([p12.document_review_status, p12.delivery_ready, p12.delivery.to], ['AUTO_APPROVED', true, 'jobs@example.org'], JSON.stringify(p12.reasons));
+  assert.ok(!existsSync(join(F, 'out', 'APP-POL0001', 'v1/document-approval.json')), 'no human approval file was fabricated');
+  assert.equal(route12(false, [docRow('Pending')]).delivery_ready, false, 'disabled policy: not deliverable');
+  assert.equal(route12(true, [docRow('Skip')]).document_review_status, 'NOT_APPROVED_IN_SHEET', 'Document Review decision wins');
+  const pres = plan14({ ...dPol, existing_policy: w14p[0].json }, [docRow('Skip')]).writes;
+  assert.deepEqual([pres[0].kind, pres[0].json.decision], ['REVOKE', 'REVOKED'], 'policy approval revoked when a human decides otherwise');
+  human('APP-POL0001', 'Skip'); wf10(summary);
+  p12 = route12(true, [docRow('Pending')]);
+  assert.equal(p12.route, 'REJECTED'); assert.match(p12.reasons.join(), /overrides the automatic policy/);
+  s = wf11(summary, { auto: true, limit: 20 });
+  assert.ok(s.revocations.some(r => r.application_id === 'APP-POL0001'), 'policy export revoked after a human Skip');
+  human('APP-Z00001', 'Pending'); delete process.env.SPELL_BIN;
 
   // Changed CV: exported approval revoked by WF11, rejected by the worker; an unverified profile stops WF11.
   human('APP-Z00001', 'Approve'); wf10(summary);

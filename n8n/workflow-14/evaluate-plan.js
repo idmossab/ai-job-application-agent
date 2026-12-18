@@ -98,6 +98,24 @@ const attachmentsOf = md => (md && Array.isArray(md.attachments) ? md.attachment
 const EMAIL_RE = /^[^\s@<>()",;:]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const CLOSED = /applied|sent|interview|rejected|offer|closed|withdrawn/i;
 const ROUTE_EMAIL = 'EMAIL_APPLICATION', ROUTE_PORTAL = 'PORTAL_APPLICATION';
+// Automatic policy approval (Step 12). Never a human approval: approved_via = POLICY_VIA, Human Decision stays untouched.
+// Only verified e-mail applications: ELIGIBLE, READY_FOR_APPROVAL, score >= 85, no mandatory gaps, no warnings, no manual review.
+// Same copy in n8n/workflow-11/build-export-plan.js, workflow-12/evaluate-route.js, workflow-14/evaluate-plan.js.
+const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = 85;
+function policyBlockers(rec) {
+  const a = (rec && rec.approval) || {}, p = a.policy || {}, rv = (rec && rec.review) || {}, why = [];
+  if (a.approved_via !== POLICY_VIA) return ['not an automatic policy approval'];
+  if (rv.queue !== 'READY_FOR_APPROVAL') why.push('queue is ' + rv.queue);
+  if (rv.matching_decision !== 'ELIGIBLE') why.push('matching decision is ' + rv.matching_decision);
+  if (!(Number(p.score) >= POLICY_MIN_SCORE)) why.push('score ' + p.score + ' is below ' + POLICY_MIN_SCORE);
+  if ((rv.missing_mandatory_qualifications || []).length) why.push('unresolved mandatory requirements');
+  if (!Array.isArray(p.warnings) || p.warnings.length) why.push('unresolved warnings');
+  if (rec.manual_review !== false) why.push('manual review required');
+  if (rec.duplicate_status !== 'NEW') why.push('duplicate status is ' + rec.duplicate_status);
+  if (!String(rv.application_method || '').startsWith('E-Mail to the verified employer address (verification ')) why.push('not a verified e-mail application');
+  if (!/^fp2-[0-9a-f]{24}$/.test(String(p.sheet_fingerprint || ''))) why.push('no Review Queue fingerprint');
+  return why;
+}
 
 // Completed worker reports + their batch files -> one candidate per (application, version), newest version first.
 function candidates(workerFiles, appFiles, root) {
@@ -164,6 +182,7 @@ function decide(a, ctx) {
   // 1. Documents
   const m0 = manual.length, f = a.files || {};
   const md = f['metadata.json'] && f['metadata.json'].json, val = f['validation.json'] && f['validation.json'].json, rec = a.rec;
+  const auto = !!rec && !!rec.approval && rec.approval.approved_via === POLICY_VIA;
   if (!md) manual.push('metadata.json missing or unreadable');
   if (!val) manual.push('validation.json missing or unreadable');
   const need = docSet(md), missing = need.filter(n => !f[n]);
@@ -202,6 +221,13 @@ function decide(a, ctx) {
     if (rv && String(rv.revoked_at) >= String(rec.approval.approved_at)) reject.push('approval revoked: ' + (rv.reason || 'no reason given'));
     const row = ctx.reviewRows.get(id);
     if (!row) manual.push('application not found in the Review Queue');
+    else if (auto) { // automatic policy: the human has not decided; any human decision overrides the policy
+      const hd = String(row['Human Decision'] || '').trim();
+      if (!ctx.autoPolicy) manual.push('automatic policy approvals are disabled (auto_policy_enabled = false)');
+      if (!['', 'Pending'].includes(hd)) reject.push('Human Decision is now ' + hd + ' (overrides the automatic policy)');
+      else if (row['Review Fingerprint'] !== (rec.approval.policy || {}).sheet_fingerprint) manual.push('job facts changed in the Review Queue since the automatic policy decision');
+      for (const w of policyBlockers(rec)) manual.push('automatic policy: ' + w);
+    }
     else if (row['Human Decision'] !== 'Approve') reject.push('Human Decision is now ' + (row['Human Decision'] || 'empty'));
     else {
       if (row['Review Fingerprint'] !== ap.review_fingerprint || row['Decision Date'] !== ap.approved_at) manual.push('approval changed in the Review Queue since the documents were generated');
@@ -248,8 +274,21 @@ function decide(a, ctx) {
   }
 
   // 4. Final human document approval: document-approval.json in the version folder, bound to the current file hashes.
-  const da = f['document-approval.json'] && f['document-approval.json'].json;
+  // 4b. Automatic policy (Step 12): policy-approval.json (written by Workflow 14) replaces the human file only for policy approvals of
+  // e-mail applications without warnings, and only while the Document Review row is undecided. A human decision always wins.
+  const da = f['document-approval.json'] && f['document-approval.json'].json, pa = f['policy-approval.json'] && f['policy-approval.json'].json;
+  const dr0 = ctx.docReview.get(id), hd0 = dr0 ? String(dr0['Review Decision'] || '').trim() : '';
   if (!cfg.human_document_review_required) r.document_review_status = 'NOT_REQUIRED';
+  else if (!da && auto && route === ROUTE_EMAIL && md && rec) {
+    if (!['', 'Pending'].includes(hd0)) { r.document_review_status = 'NOT_APPROVED_IN_SHEET'; r.warnings.push('Document Review decision ' + hd0 + ' overrides the automatic policy'); }
+    else if (r.warnings.length) { r.document_review_status = 'PENDING_HUMAN_REVIEW'; r.warnings.push('warnings need a human document review'); }
+    else if (!pa || !dr0) r.document_review_status = 'PENDING_POLICY'; // the documents must be visible in the Document Review tab
+    else if (pa.schema === 'policy-approval/v1' && pa.application_id === id && pa.version === ver && pa.decision === 'AUTO_APPROVED' && pa.policy === POLICY_VIA &&
+      pa.approval_fingerprint === rec.approval.fingerprint && ISO_UTC.test(String(pa.decided_at || '')) &&
+      docSet(md).every(n => f[n] && pa.documents_sha256 && pa.documents_sha256[n] === f[n].sha256)) r.document_review_status = ctx.autoPolicy ? 'AUTO_APPROVED' : 'PENDING_HUMAN_REVIEW';
+    else if (pa.decision === 'AUTO_APPROVED') { r.document_review_status = 'INVALID'; manual.push('policy-approval.json does not match the current documents'); }
+    else r.document_review_status = 'PENDING_HUMAN_REVIEW';
+  }
   else if (!da) r.document_review_status = 'PENDING_HUMAN_REVIEW';
   else if (da.application_id === id && da.version === ver && da.decision === 'APPROVED' && ISO_UTC.test(String(da.reviewed_at || '')) &&
     docSet(md).every(n => f[n] && da.documents_sha256 && da.documents_sha256[n] === f[n].sha256)) {
@@ -268,9 +307,10 @@ function decide(a, ctx) {
   r.reasons = reject.concat(manual);
   if (!r.reasons.length) r.reasons.push(route === ROUTE_EMAIL ? 'verified application e-mail from the posting' : 'posting requires an application on the employer or job portal');
   if (r.route !== route) r.delivery = null;
-  r.delivery_ready = !!r.delivery && ['APPROVED', 'NOT_REQUIRED'].includes(r.document_review_status);
+  r.delivery_ready = !!r.delivery && ['APPROVED', 'NOT_REQUIRED', 'AUTO_APPROVED'].includes(r.document_review_status);
   if (r.route === ROUTE_PORTAL || r.route === ROUTE_EMAIL) r.next_action = r.delivery_ready
     ? (r.route === ROUTE_EMAIL ? 'Ready for a Gmail draft (not enabled in this version)' : 'Submit manually on the portal with the listed documents')
+    : r.document_review_status === 'PENDING_POLICY' ? 'Workflow 14 records the automatic policy approval (all checks passed)'
     : (r.document_review_status === 'NOT_APPROVED_IN_SHEET' ? 'Approve the documents again in the Document Review tab (Workflow 14)' : 'Review and approve the documents in the Document Review tab (Workflow 14)');
   else r.next_action = r.route === 'MANUAL_REVIEW' ? 'Resolve the listed reasons manually' : 'No action';
   return r;
@@ -303,13 +343,16 @@ function approvalPlan(docs, rows, nowIso) {
   const writes = [], kept = [];
   for (const d of docs) {
     const row = byId.get(d.id), ex = d.existing_approval, path = d.dir + '/document-approval.json';
-    const ok = !!row && String(row['Review Decision'] || '').trim() === 'Approve' && d.valid && row['Document Fingerprint'] === d.fp &&
+    const ok = !d.submitted && !!row && String(row['Review Decision'] || '').trim() === 'Approve' && d.valid && row['Document Fingerprint'] === d.fp &&
       ISO_UTC_RE.test(String(row['Decision Date'] || '')) && (d.names || DOC_FILES).every(n => d.hashes[n]);
     if (ok) {
       const want = { application_id: d.id, version: d.ver, decision: 'APPROVED', reviewed_at: String(row['Decision Date']), documents_sha256: {} };
       for (const n of d.names || DOC_FILES) want.documents_sha256[n] = d.hashes[n];
       if (ex && JSON.stringify(ex) === JSON.stringify(want)) kept.push(d.id);
       else writes.push({ kind: 'APPROVE', application_id: d.id, version: d.ver, path, json: want });
+    } else if (d.submitted && ex && ex.decision === 'APPROVED') {
+      // Submitted: the approval stays as history, but the file no longer authorizes a delivery (Workflows 12 and 13 accept only APPROVED).
+      writes.push({ kind: 'SUBMITTED', application_id: d.id, version: d.ver, path, json: Object.assign({}, ex, { decision: 'SUBMITTED', approved_decision: 'APPROVED', submitted_recorded_at: nowIso }) });
     } else if (ex && ex.decision === 'APPROVED') {
       const why = !row ? 'not in Document Review' : String(row['Review Decision'] || '').trim() !== 'Approve' ? 'Review Decision is ' + (row['Review Decision'] || 'empty')
         : !d.valid ? 'validation failed' : row['Document Fingerprint'] !== d.fp ? 'documents or delivery facts changed' : 'no confirmed Decision Date';
@@ -328,11 +371,13 @@ const COLS = ['Application ID', 'Company', 'Job Title', 'Match Score', 'Document
 const DECISIONS = ['Pending', 'Approve', 'Regenerate', 'Skip'];
 const clip = (v, n) => String(v === null || v === undefined ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, n);
 
+const SUBMITTED_STATUS = /applied|sent|interview|rejected|offer|follow/i, SUBMITTED_NOTE = 'Submitted - document approval kept as history; blocked from redelivery';
+const isSubmitted = app => !!app && (SUBMITTED_STATUS.test(String(app['Application Status'] || '')) || String(app['Applied Date'] || '').trim() !== '');
 function reviewDocs(workerFiles, appFiles, d) {
   const ctx = { root: d.root, seen: new Set(), ledger: new Set(), revoked: new Map(d.revocations.map(v => [v.application_id, v])),
     reviewRows: new Map(d.reviewRows.filter(x => x['Application ID'] && !String(x['Application ID']).startsWith('AUDIT|')).map(x => [String(x['Application ID']), x])),
     appRows: new Map(d.appRows.filter(x => x['Application ID']).map(x => [String(x['Application ID']), x])),
-    blocked: new Set(d.blocklist.map(v => String(v).trim().toLowerCase()).filter(Boolean)), cvByProfile: new Map(d.cvs), docReview: new Map() };
+    blocked: new Set(d.blocklist.map(v => String(v).trim().toLowerCase()).filter(Boolean)), cvByProfile: new Map(d.cvs), docReview: new Map(), autoPolicy: d.autoPolicy === true };
   const docs = [];
   for (const a of candidates(workerFiles, appFiles, d.root)) {
     const r = decide(a, ctx);
@@ -350,10 +395,12 @@ function reviewDocs(workerFiles, appFiles, d) {
       approval: (md.approval || {}).fingerprint || null, cv: md.cv_sha256 || null, valid })).slice(0, 24);
     const row = ctx.reviewRows.get(r.application_id) || {};
     const da = f['document-approval.json'];
-    docs.push({ id: r.application_id, ver: r.version, company: r.company, title: r.title, score: Number.isFinite(Number(row['Match Score'])) && row['Match Score'] !== '' ? Number(row['Match Score']) : '',
+    docs.push({ submitted: isSubmitted(ctx.appRows.get(r.application_id)), id: r.application_id, ver: r.version, company: r.company, title: r.title, score: Number.isFinite(Number(row['Match Score'])) && row['Match Score'] !== '' ? Number(row['Match Score']) : '',
       route: r.route, valid, to, url, cover: local + '/cover-letter.pdf', cv: local + '/' + (names.includes('cv-and-documents.pdf') ? 'cv-and-documents.pdf' : 'cv.pdf'), preview: clip(f['email.txt'] && f['email.txt'].text, 600),
       validation: clip(valid ? 'VALID' + (r.warnings.length ? ' (warnings: ' + r.warnings.join('; ') + ')' : '') : r.route + ': ' + r.reasons.join('; '), 1500),
-      fp, hashes, names, dir: d.root + '/' + r.application_id + '/' + r.version, existing_approval: da ? (da.json || { parse_error: true }) : null });
+      fp, hashes, names, dir: d.root + '/' + r.application_id + '/' + r.version, existing_approval: da ? (da.json || { parse_error: true }) : null,
+      auto: (rec.approval || {}).approved_via === POLICY_VIA, approval_fp: (rec.approval || {}).fingerprint || null, warnings: r.warnings.length, review_status: r.document_review_status,
+      existing_policy: f['policy-approval.json'] ? (f['policy-approval.json'].json || { parse_error: true }) : null });
   }
   return docs;
 }
@@ -377,6 +424,10 @@ function planSync(docs, existing, ctx) {
       'Delivery Method': d.route, 'Recipient Email': d.to, 'Application URL': clip(d.url, 2000), 'Cover Letter Path': d.cover, 'CV Path': d.cv,
       'Email Preview': d.preview, 'Validation Status': d.validation, 'Document Fingerprint': d.fp };
     const old = live.get(d.id);
+    if (d.submitted) { // history: decision, date, notes and fingerprint are never touched again
+      if (old && old['Delivery Status'] !== SUBMITTED_NOTE) { out.push({ 'Application ID': d.id, 'Delivery Status': SUBMITTED_NOTE }); stats.updated++; }
+      continue;
+    }
     if (!old) {
       Object.assign(row, { 'Review Decision': 'Pending', 'User Notes': '', 'Decision Date': '', 'Delivery Status': statusFor('Pending', d, false, ctx.filesEnabled) });
       stats.created++; out.push(row); continue;
@@ -422,7 +473,7 @@ if (revFiles.some(x => x.parse_error)) throw new Error('A revocation file is unr
 const realDocs = reviewDocs(L('Load Worker Files'), L('Load Application Files'), { root: String(C.applications_dir).replace(/\/$/, ''),
   revocations: revFiles.map(x => x.json).filter(Boolean), reviewRows: rowsOf('Read Review Queue'), appRows: rowsOf('Read Applications'),
   blocklist: rowsOf('Read Blocklist').flatMap(x => Object.entries(x).filter(([k]) => k !== 'row_number').map(([, v]) => v)),
-  cvs: L('Load CV Files').filter(x => /\.pdf$/.test(x.name)).map(x => [x.name.replace(/\.pdf$/, ''), x.sha256]) });
+  cvs: L('Load CV Files').filter(x => /\.pdf$/.test(x.name)).map(x => [x.name.replace(/\.pdf$/, ''), x.sha256]), autoPolicy: C.auto_policy_enabled === true });
 const existing = $('Read Document Review').all().map(i => i.json).filter(r => r && r['Application ID']);
 const plan = planSync(realDocs, existing, { nowIso, stamp, filesEnabled: C.approval_files_enabled === true });
 
@@ -498,7 +549,7 @@ return [{ json: { workerFiles, appFiles: C.flatMap(c => c.files), d: { root: ROO
   const sheet = [row('S08', 'Approve'), row('S02', 'Approve', { 'Decision Date': '2026-12-17T12:00:00Z' }), row('S01', 'Regenerate'),
     row('S09', 'Skip', { 'Document Fingerprint': 'dfp1-old000000000000000000', 'User Notes': 'skip note' }),
     row('S04', 'Approve', { 'Document Fingerprint': 'dfp1-old000000000000000000', 'User Notes': 'keep', 'Decision Date': '2026-12-16T09:00:00Z' }),
-    row('S05', 'Approve', { 'Decision Date': '2026-12-16T09:00:00Z' }), row('S07', 'Yes'), row('OLD1', 'Pending', { 'Document Fingerprint': 'dfp1-x' })];
+    row('S05', 'Approve', { 'Decision Date': '2026-12-16T09:00:00Z' }), row('S07', 'Yes'), row('S10', 'Approve', { 'Document Fingerprint': 'dfp1-beforesubmission', 'User Notes': 'history', 'Decision Date': '2026-12-16T09:00:00Z' }), row('OLD1', 'Pending', { 'Document Fingerprint': 'dfp1-x' })];
   const p = planSync(docs, sheet, { nowIso: '2026-12-18T08:00:00Z', stamp: '20261218080000', filesEnabled: false });
   const after = sheet.map(r => Object.assign({}, r)), by = new Map(after.map(r => [r['Application ID'], r]));
   for (const w of p.rows) { const { _seen_decision, ...x } = w; if (by.has(x['Application ID'])) Object.assign(by.get(x['Application ID']), x); else { after.push(x); by.set(x['Application ID'], x); } }
@@ -532,6 +583,10 @@ return [{ json: { workerFiles, appFiles: C.flatMap(c => c.files), d: { root: ROO
     approval_passes_workflow12: !!crossCheck && crossCheck.document_review_status === 'APPROVED' && crossCheck.route === 'PORTAL_APPLICATION',
     identical_approval_not_rewritten: ap.kept.includes('APP-SYNS02') && !ap.writes.some(w => w.application_id === 'APP-SYNS02'),
     regenerate_preserved: S('S01')['Review Decision'] === 'Regenerate' && /Regeneration requested/.test(S('S01')['Delivery Status']) && !('Review Decision' in W('S01')),
+    submitted_approval_kept: S('S10')['Review Decision'] === 'Approve' && S('S10')['Decision Date'] === '2026-12-16T09:00:00Z' && S('S10')['User Notes'] === 'history' && S('S10')['Document Fingerprint'] === 'dfp1-beforesubmission' &&
+      S('S10')['Delivery Status'] === SUBMITTED_NOTE && !after.some(r => String(r['Application ID']).startsWith('AUDIT|APP-SYNS10|')),
+    submitted_blocked_from_redelivery: D('S10').valid === false && D('S10').route === 'REJECTED' && !AW('S10', 'APPROVE') && !AW('S10', 'REVOKE') && (AW('S10', 'SUBMITTED') || { json: {} }).json.decision === 'SUBMITTED',
+    submitted_not_rewritten: !planSync(docs, after, { nowIso: '2026-12-19T08:00:00Z', stamp: '20261219080000', filesEnabled: false }).rows.some(r => r['Application ID'].includes('APP-SYNS10')),
     regenerate_revokes_old_approval: !!AW('S01', 'REVOKE'),
     skip_preserved_after_change: S('S09')['Review Decision'] === 'Skip' && !('Review Decision' in W('S09')) && after.some(r => String(r['Application ID']).startsWith('AUDIT|APP-SYNS09|')),
     changed_documents_reset: S('S04')['Review Decision'] === 'Pending' && S('S04')['Decision Date'] === '' && S('S04')['User Notes'] === 'keep' &&

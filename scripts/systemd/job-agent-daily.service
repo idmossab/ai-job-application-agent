@@ -1,0 +1,17 @@
+# Step 12 daily run. Install: see README "Daily automation". Does nothing unless local-files/automation/config.json "enabled": true.
+[Unit]
+Description=AI Job Application Agent - daily run (drafts only, never sends)
+After=network-online.target docker.service ollama.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Desktop/ai-job-application-agent
+# /usr/bin/node is broken on this machine (missing libsimdjson): use the fnm default Node.
+Environment=PATH=%h/.local/share/fnm/aliases/default/bin:%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/share/fnm/aliases/default/bin/node scripts/daily-run.mjs run
+TimeoutStartSec=7h
+# Sum of the per-step timeouts in scripts/daily-run.mjs is ~6.3 h worst case; a normal day takes far less.
+Nice=5
+# No API keys: Claude runs on the claude.ai subscription login (the worker also strips ANTHROPIC_* variables).
+UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL

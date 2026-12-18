@@ -11,7 +11,13 @@ const s = (title, description) => scoreJob(p, { title, description });
 assert.equal(s('Marketing Manager (m/w/d)', 'Ihre Aufgaben: Social Media und Messen. Bewerbung per E-Mail an jobs@x.de. Wir bieten Newsletter-Abo und E-Mail-Postfach.').keep, false);
 // A direct email role stays even if it also mentions social media.
 const direct = s('E-Mail Marketing Manager (m/w/d)', 'Ihre Aufgaben: Planung und Versand von E-Mail-Kampagnen mit Brevo. Pflege von HTML-Templates. Unterstützung Social Media.');
-assert.equal(direct.keep, true); assert.equal(direct.match, 'direct'); assert.equal(direct.review, true);
+assert.equal(direct.keep, true); assert.equal(direct.match, 'direct'); assert.equal(direct.review, false); // individual contributor
+assert.equal(s('E-Mail Marketing Manager (m/w/d)', 'Ihre Aufgaben: Versand von E-Mail-Kampagnen mit Brevo, HTML-Templates. Ihr Profil: erste Führungserfahrung.').review, true);
+// Step 12C targets and exclusions.
+assert.equal(s('Newsletter Marketing Specialist (m/w/d)', 'Newsletter erstellen und versenden, A/B-Tests.').match, 'direct');
+assert.equal(s('Junior Marketing Automation Manager (m/w/d)', 'Aufbau automatisierter E-Mails und Newsletter-Strecken.').match, 'direct');
+for (const t of ['Team Lead CRM', 'Teamlead E-Mail Marketing', 'Teamleitung Newsletter', 'Head of Email Marketing', 'Director CRM'])
+  assert.equal(s(t, 'Versand von E-Mail-Kampagnen').keep, false, t);
 // A design-focused generalist with one newsletter mention is excluded.
 assert.equal(s('Creative Marketing Manager – Design, Grafik & Print', 'Gestaltung von Print, Grafik, Social Media und Newsletter.').keep, false);
 // A related title needs substantial email work.

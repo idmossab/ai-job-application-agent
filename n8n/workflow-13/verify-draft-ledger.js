@@ -17,14 +17,14 @@ return plans.map((p, i) => {
     draft_created: !!(made[i] && made[i].id) && d.id === made[i].id,
     subject_ok: decodeHeader(H('subject')) === p.subject,
     recipient_ok: H('to').trim().toLowerCase() === p.to.toLowerCase(),
-    attachments_ok: pdfs.map(x => x.filename).sort().join() === 'cover-letter.pdf,cv.pdf' &&
+    attachments_ok: pdfs.map(x => x.filename).sort().join() === p.attachments.map(a => a.name).sort().join() &&
       p.attachments.every(a => pdfs.some(x => x.filename === a.name && Number(x.body && x.body.size) === a.bytes)),
     text_ok: !!txt && norm(dec64(txt.body && txt.body.data).toString('utf8')) === norm(p.text),
     html_ok: !!html && norm(dec64(html.body && html.body.data).toString('utf8')) === norm(p.html),
     is_draft_not_sent: labels.includes('DRAFT') && !labels.includes('SENT')
   };
   const rec = { schema: 'gmail-draft/v1', key: p.key, source: p.source, application_id: p.application_id, version: p.version,
-    draft_id: made[i] && made[i].id, message_id: m.id || (made[i] && made[i].message && made[i].message.id) || null, to: p.to, subject: p.subject,
+    draft_id: made[i] && made[i].id, thread_id: m.threadId || null, message_id: m.id || (made[i] && made[i].message && made[i].message.id) || null, to: p.to, subject: p.subject,
     attachments: p.attachments, created_at: new Date().toISOString(), verified: Object.values(checks).every(Boolean), checks };
   const path = dir + '/' + p.key + '.json', body = JSON.stringify(rec, null, 2) + '\n';
   return { json: Object.assign({ path }, rec), binary: { data: { data: Buffer.from(body, 'utf8').toString('base64'), mimeType: 'application/json', fileName: path.split('/').pop() } } };
