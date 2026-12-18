@@ -1,0 +1,9 @@
+{
+  "meta": { "schema": "personal/v1", "status": "approved", "note": "Fictional test person." },
+  "name": "Erika Beispiel",
+  "contact": { "city": "Graz", "email": "erika.beispiel@example.org", "phone": "+43 000 0000000", "linkedin": "linkedin.com/in/erika-beispiel-example", "portfolio": "erika-beispiel.example.org" },
+  "languages": { "internal_only": "Never mention CEFR levels.", "de": { "level": "C1" } },
+  "location": { "current_country": "Österreich", "target_country": "Germany", "open_to_relocation": true },
+  "work_authorization": "unknown",
+  "visa_status": "unknown"
+}

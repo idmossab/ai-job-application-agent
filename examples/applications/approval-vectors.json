@@ -1,0 +1,116 @@
+{
+  "schema": "approval-vectors/v2",
+  "note": "Fictional data. Both implementations must reproduce every expected value.",
+  "review_fingerprint": [
+    {
+      "name": "example-record",
+      "job": {
+        "queue": "READY_FOR_APPROVAL",
+        "matching_decision": "ELIGIBLE",
+        "match_category": "Email Marketing",
+        "missing_mandatory_qualifications": [],
+        "application_method": "email",
+        "company": "Beispiel Versand GmbH",
+        "title": "E-Mail-Marketing Manager (m/w/d)",
+        "location": "Köln",
+        "job_url": "https://jobs.example.org/beispiel-versand/e-mail-marketing",
+        "application_email": "bewerbung@example.org",
+        "contact_person": null,
+        "salutation": null,
+        "reference": null,
+        "address_lines": [
+          "Musterstraße 1",
+          "50667 Köln"
+        ],
+        "description_complete": true,
+        "description": "Die Beispiel Versand GmbH ist ein fiktiver Onlinehändler für Haushaltswaren mit Sitz in Köln. ## Deine Aufgaben - Planung, Erstellung und Versand unserer Newsletter-Kampagnen - Pflege und Segmentierung der Verteilerlisten - Anpassung von HTML-Vorlagen - Überwachung der Zustellbarkeit und der wichtigsten Kennzahlen ## Dein Profil - Erste praktische Erfahrung im E-Mail-Marketing - Grundkenntnisse in HTML - Interesse an Automatisierung und KI-Werkzeugen - Sorgfältige und strukturierte Arbeitsweise",
+        "application_id": "APP-DEMO0001",
+        "job_id": "example:job-0001"
+      },
+      "cv_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "profile_id": "demo-email",
+      "expected": "fp2-0d3c411e5505a2c5ff0d999e"
+    },
+    {
+      "name": "unicode-controls-unsorted",
+      "job": {
+        "application_id": "APP-VEC00002",
+        "job_id": "arbeitnow:vec-2",
+        "company": "  Grüße & Söhne GmbH\u0007 ",
+        "title": "Spezialist:in E-Mail 📧",
+        "location": "München",
+        "job_url": "https://jobs.example.org/vec-2",
+        "application_email": null,
+        "application_method": "portal",
+        "queue": "HIGH_PRIORITY_REVIEW",
+        "matching_decision": "MANUAL REVIEW",
+        "match_category": "CRM",
+        "missing_mandatory_qualifications": [
+          "Zeta",
+          "Alpha\u0001"
+        ],
+        "description": "Beschreibung mit Umlauten äöüß und Emoji 🚀\nZeile 2",
+        "description_complete": true
+      },
+      "cv_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "profile_id": "demo-crm",
+      "expected": "fp2-d9d3b53cf532a8061f154903"
+    },
+    {
+      "name": "missing-fields",
+      "job": {
+        "application_id": "APP-VEC00003",
+        "queue": "STANDARD_REVIEW"
+      },
+      "cv_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "profile_id": "demo-email",
+      "expected": "fp2-8e4ae0a49d575602acfeb60c"
+    }
+  ],
+  "approval_fingerprint": [
+    {
+      "name": "example-record",
+      "record": {
+        "application_id": "APP-DEMO0001",
+        "job_id": "example:job-0001",
+        "profile_id": "demo-email",
+        "application_status": "Approved",
+        "duplicate_status": "NEW",
+        "manual_review": false,
+        "manual_review_ack": null,
+        "review": {
+          "queue": "READY_FOR_APPROVAL",
+          "matching_decision": "ELIGIBLE",
+          "match_category": "Email Marketing",
+          "missing_mandatory_qualifications": [],
+          "application_method": "email"
+        },
+        "approval": {
+          "approved": true,
+          "approved_via": "review-queue-sheet",
+          "approved_at": "2026-12-17T08:30:00Z",
+          "cv_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_fingerprint": "fp2-0d3c411e5505a2c5ff0d999e",
+          "fingerprint": "<node scripts/application-docs.mjs fingerprint --id <application_id>>"
+        },
+        "job": {
+          "company": "Beispiel Versand GmbH",
+          "title": "E-Mail-Marketing Manager (m/w/d)",
+          "location": "Köln",
+          "job_url": "https://jobs.example.org/beispiel-versand/e-mail-marketing",
+          "application_email": "bewerbung@example.org",
+          "contact_person": null,
+          "salutation": null,
+          "reference": null,
+          "address_lines": [
+            "Musterstraße 1",
+            "50667 Köln"
+          ],
+          "description_complete": true,
+          "description": "Die Beispiel Versand GmbH ist ein fiktiver Onlinehändler für Haushaltswaren mit Sitz in Köln. ## Deine Aufgaben - Planung, Erstellung und Versand unserer Newsletter-Kampagnen - Pflege und Segmentierung der Verteilerlisten - Anpassung von HTML-Vorlagen - Überwachung der Zustellbarkeit und der wichtigsten Kennzahlen ## Dein Profil - Erste praktische Erfahrung im E-Mail-Marketing - Grundkenntnisse in HTML - Interesse an Automatisierung und KI-Werkzeugen - Sorgfältige und strukturierte Arbeitsweise"
+        }
+      },
+      "expected": "c4ede91b9cbeb223afd436add015ef9775c13ee04388a8295b730652e60fb506"
+    }
+  ]
+}

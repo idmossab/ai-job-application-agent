@@ -1,0 +1,19 @@
+# systemd user unit for the local Claude worker. NOT enabled. Enable only after Step 9.5 (approval contract):
+#   ln -sf "$PWD/scripts/claude-worker.service" ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now claude-worker
+#   journalctl --user -u claude-worker -f
+# Uses the logged-in Claude Code subscription (claude auth status). Never set ANTHROPIC_API_KEY here.
+[Unit]
+Description=Local Claude Code worker for approved application batches (file queue)
+
+[Service]
+WorkingDirectory=%h/Desktop/ai-job-application-agent
+ExecStart=/usr/bin/node %h/Desktop/ai-job-application-agent/scripts/claude-worker.mjs watch
+Environment=WORKER_MODEL=claude-opus-5-5
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

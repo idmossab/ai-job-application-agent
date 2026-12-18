@@ -85,3 +85,65 @@ python3 scripts/profiles.py --self-test
 
 A changed CV only flips `meta.status` to `needs_regeneration`; facts are never overwritten.
 Regenerate into `profiles/<id>.draft.json`, review, then replace the profile by hand.
+
+## Application documents (Claude Code, `/prepare-applications`)
+
+Manually invoked skill (`.claude/skills/prepare-applications/SKILL.md`, `disable-model-invocation: true`). Claude Code
+writes the German cover letter and email in the session; `scripts/application-docs.mjs` gates, validates and renders.
+No API calls, no sending.
+
+Input: `local-files/queue/approved-jobs.json`, schema `approved-jobs/v1`, max 5 jobs. Example (fictional):
+`examples/applications/approved-jobs.example.json`. Authorization rules, both fingerprints, revocations and the
+Workflow 10/11 obligations: [`docs/approval-contract.md`](docs/approval-contract.md) (approval contract v2).
+Reference value: `node scripts/application-docs.mjs fingerprint --id <APP-ID>`.
+
+```bash
+node scripts/application-docs.mjs check                       # authorized jobs (with allowlisted facts) and rejections
+# in Claude Code:  /prepare-applications                      # writes drafts, renders, reports
+node scripts/application-docs.test.mjs                        # fictional end-to-end test (temp dir only)
+node scripts/approval-contract.test.mjs                       # shared vectors + Workflow 10 node code vs simulated sheet
+node scripts/n8n-workflows.test.mjs                           # exported WF09/WF10, patched in a temp dir, end to end (skips without exports)
+node scripts/wf11.test.mjs                                    # WF09 -> WF10 -> WF11 -> mocked worker, fictional (skips without exports)
+```
+
+Output: `local-files/applications/<APP-ID>/v<N>/` with `cover-letter.pdf|json`, `cv.pdf` (approved copy, hash-checked),
+`email.txt|html`, `metadata.json`, `validation.json`. Status is always `DOCUMENTS_READY_FOR_REVIEW`. Unchanged inputs
+(approval, CV, profile, personal data, letter template) are never generated twice; a re-approval creates the next version.
+
+Still open for n8n: export approved Sheet rows into this file (same fields and fingerprint), map Sheet statuses to
+`application_status`/`duplicate_status`, carry the manual-review acknowledgement, and after human review of the
+documents, record the outcome back in the Sheet. Sending and Gmail drafts are not implemented.
+
+## Local Claude worker (Step 9.4, real generation disabled until 9.5)
+
+`scripts/claude-worker.mjs` runs `/prepare-applications` through the installed Claude Code CLI (`claude -p`, your
+claude.ai subscription; no API key, no extra billing) for one batch at a time. It's a file queue on the host:
+no HTTP endpoint, no Docker socket.
+
+```
+local-files/worker/inbox/<batch_id>.json        n8n writes here (write <batch_id>.json.tmp, then rename)
+local-files/worker/processing/                  claimed by the worker (atomic rename)
+local-files/worker/completed/<batch_id>.json + .report.json
+local-files/worker/failed/<batch_id>.json    + .report.json
+```
+
+Batch: `{"schema":"worker-batch/v1","batch_id":"<[A-Za-z0-9_-]{1,64}, = file name>","submitted_at":"...","queue":{approved-jobs/v1, max 5 jobs}}`.
+Report `status`: `completed`, `nothing_to_do` (unchanged inputs), `partial`, `failed`, `rejected`, `error`;
+per job `documents_ready` (with `dir`, `version`), `already_generated`, `rejected` (reasons), `not_generated`.
+`retryable: true` (timeout, subscription limit) means resubmit later under a new `batch_id`.
+
+Safety: fixed CLI path and argument array, `--permission-mode dontAsk`, tools limited to `application-docs.mjs
+check|render` and writing drafts, no MCP servers, user settings and hooks skipped, API-key variables removed from the
+CLI's environment, file names allowlisted, symlinks, oversized, malformed or credential-like batches rejected,
+one worker per directory (lock), 20 min timeout (process group killed). Results are verified on disk, not taken from the model.
+
+```bash
+node scripts/claude-worker.mjs once --fixture <dir>         # test data only; without --fixture every batch is rejected (9.5)
+node scripts/claude-worker.test.mjs                         # mocked CLI, fictional data
+WORKER_E2E=1 node scripts/claude-worker.test.mjs            # plus one fictional batch through the real CLI (~35 s)
+```
+
+systemd example (not enabled): `scripts/claude-worker.service`. n8n integration (later): Workflow 10 exports approved
+rows as a batch file into the shared `local-files/worker/inbox/`, then polls `completed/` and `failed/` for
+`<batch_id>.report.json` and writes the per-job results back to the Sheet. Step 9.5 must reconcile Workflow 10's
+approval fingerprint with `application-docs.mjs` before `REAL_GENERATION_ENABLED` is switched on.

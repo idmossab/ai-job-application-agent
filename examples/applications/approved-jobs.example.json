@@ -1,0 +1,47 @@
+{
+  "schema": "approved-jobs/v1",
+  "exported_at": "2026-12-17T09:00:00Z",
+  "exported_by": "n8n workflow 11 (future export; all data in this file is fictional)",
+  "jobs": [
+    {
+      "application_id": "APP-DEMO0001",
+      "job_id": "example:job-0001",
+      "profile_id": "demo-email",
+      "application_status": "Approved",
+      "duplicate_status": "NEW",
+      "manual_review": false,
+      "manual_review_ack": null,
+      "review": {
+        "queue": "READY_FOR_APPROVAL",
+        "matching_decision": "ELIGIBLE",
+        "match_category": "Email Marketing",
+        "missing_mandatory_qualifications": [],
+        "application_method": "email"
+      },
+      "approval": {
+        "approved": true,
+        "approved_via": "review-queue-sheet",
+        "approved_at": "2026-12-17T08:30:00Z",
+        "cv_sha256": "<sha256 of local-files/cvs/<profile_id>.pdf, = Workflow 10 Hash CV>",
+        "review_fingerprint": "<fp2-... = Review Fingerprint in the sheet = reviewFingerprint(Workflow 09 job)>",
+        "fingerprint": "<node scripts/application-docs.mjs fingerprint --id <application_id>>"
+      },
+      "job": {
+        "company": "Beispiel Versand GmbH",
+        "title": "E-Mail-Marketing Manager (m/w/d)",
+        "location": "Köln",
+        "job_url": "https://jobs.example.org/beispiel-versand/e-mail-marketing",
+        "application_email": "bewerbung@example.org",
+        "contact_person": null,
+        "salutation": null,
+        "reference": null,
+        "address_lines": [
+          "Musterstraße 1",
+          "50667 Köln"
+        ],
+        "description_complete": true,
+        "description": "Die Beispiel Versand GmbH ist ein fiktiver Onlinehändler für Haushaltswaren mit Sitz in Köln. ## Deine Aufgaben - Planung, Erstellung und Versand unserer Newsletter-Kampagnen - Pflege und Segmentierung der Verteilerlisten - Anpassung von HTML-Vorlagen - Überwachung der Zustellbarkeit und der wichtigsten Kennzahlen ## Dein Profil - Erste praktische Erfahrung im E-Mail-Marketing - Grundkenntnisse in HTML - Interesse an Automatisierung und KI-Werkzeugen - Sorgfältige und strukturierte Arbeitsweise"
+      }
+    }
+  ]
+}

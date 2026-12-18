@@ -1,0 +1,14 @@
+{
+  "meta": { "schema": "cv-profile/v1", "profile_id": "demo-email", "source_cv": "cvs/demo-email.pdf", "cv_sha256": "<set by the test>", "cv_language": "de", "status": "approved" },
+  "headline": "E-Mail-Marketing (fiktiv)",
+  "employment": [{ "employer": "Muster Medien GmbH", "city": "Wien", "title": "E-Mail-Marketing", "start": "2021-03", "end": "2023-03", "months": 24,
+    "duties": ["Planning, sending and evaluating email campaigns", "Adapting HTML templates", "Maintaining mailing lists", "Monitoring deliverability"] }],
+  "self_employment": [{ "title": "Freiberufliche Texterin für Online-Shops", "city": "Graz", "start": "2024-01", "end": null,
+    "duties": ["Writing product and newsletter texts with AI tools", "Automating recurring tasks with n8n"] }],
+  "internships": [],
+  "education": [{ "institution": "Fachhochschule Beispiel", "start": "2017", "end": "2020", "program": "Bachelor Medien und Kommunikation" }],
+  "certifications": [],
+  "skills": { "email_marketing": ["Newsletter campaigns", "HTML templates", "Mailing list maintenance", "Deliverability"], "automation_ai": ["n8n", "ChatGPT"] },
+  "tools": ["n8n", "ChatGPT"],
+  "verified_not_on_current_cv": { "internal_only": true, "skills": { "design": ["Photoshop"] }, "tools": [] }
+}
