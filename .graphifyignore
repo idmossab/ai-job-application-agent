@@ -1,0 +1,17 @@
+# graphify: never index secrets, private data, deps or generated output
+local-files/
+.env
+.env.*
+*credentials*
+*secret*
+*token*.json
+*.pem
+*.key
+node_modules/
+.git/
+graphify-out/
+dist/
+build/
+coverage/
+*.min.js
+*.pdf

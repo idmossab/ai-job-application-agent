@@ -9,3 +9,6 @@ client_secret*.json
 *token*.json
 *.pem
 *.key
+
+# graphify generated artifacts
+graphify-out/
