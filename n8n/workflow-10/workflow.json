@@ -42,7 +42,7 @@
     },
     {
       "parameters": {
-        "fileSelector": "={{ '/files/cvs/' + $json.profile.id + '.pdf' }}",
+        "fileSelector": "={{ (ids => '/files/cvs/' + (ids.length > 1 ? '{' + ids.join(',') + '}' : ids[0]) + '.pdf')(Object.keys($json.profiles || {}).length ? Object.keys($json.profiles).filter(id => /^[a-z0-9-]+$/.test(id)) : [$json.profile.id]) }}",
         "options": {}
       },
       "name": "Read Approved CV",

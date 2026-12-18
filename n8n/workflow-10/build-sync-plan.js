@@ -129,7 +129,8 @@ function resolveDelivery(job, row, cvSha, profileId) {
 
 // Core merge. existing: sheet rows (objects keyed by COLS). Returns rows to upsert/append (partial rows for existing ids).
 function plan(jobs, existing, ctx) {
-  const { cvSha, profileId, now, nowIso, stamp, unavailableIds } = ctx;
+  const { now, nowIso, stamp, unavailableIds } = ctx;
+  const cvOf = ctx.cvOf || (() => ({ cvSha: ctx.cvSha, profileId: ctx.profileId })); // per-record CV and profile
   const out = [], seen = new Set();
   const stats = { reviewable: 0, created: 0, updated: 0, invalidated: 0, audits: 0, stale: 0, unavailable: 0, skippedInput: 0 };
   const live = new Map(), audited = new Map(); // audited: id -> notes of the latest AUDIT row
@@ -143,6 +144,7 @@ function plan(jobs, existing, ctx) {
   for (const job of jobs) {
     if (!isReviewable(job) || seen.has(job.application_id)) { stats.skippedInput++; continue; }
     seen.add(job.application_id);
+    const { cvSha, profileId } = cvOf(job);
     stats.reviewable++;
     const old = live.get(job.application_id);
     const del = resolveDelivery(job, old, cvSha, profileId), fp = del.fp, v = job.verification || { status: 'NOT CHECKED', channels: [] }, at = v.attachments;
@@ -219,16 +221,25 @@ function plan(jobs, existing, ctx) {
 
 // ---------- Real sync ----------
 const summary = $('Run Review Queue (Workflow 09)').first().json;
-const cvSha = String($('Hash CV (SHA-256)').first().json.cvSha256 || '');
-const profileOk = summary.profile && summary.profile.status === 'approved' && summary.profile.cv_hash_verified === true && /^[0-9a-f]{64}$/.test(cvSha);
-if (!profileOk) throw new Error('CV profile is not approved or CV hash is not verified; sync stopped.');
+// Step 13: each record uses the CV of its own profile (profile_id from Workflow 09). One hash item per CV file read;
+// a lone hash without a file name belongs to the legacy single profile.
+const profilesIn = summary.profiles && Object.keys(summary.profiles).length ? summary.profiles : summary.profile ? { [summary.profile.id]: summary.profile } : {};
+const hashItems = $('Hash CV (SHA-256)').all();
+const shaOf = Object.fromEntries(hashItems.map(it => { const b = Object.values(it.binary || {})[0]; const f = String(b && b.fileName || '').replace(/\.pdf$/, '');
+  return [f || (hashItems.length === 1 && summary.profile ? summary.profile.id : ''), String(it.json.cvSha256 || '')]; }));
+const cvOk = pid => { const p = profilesIn[pid]; return !!p && p.status === 'approved' && p.cv_hash_verified === true && (p.simulate === undefined || p.simulate === 'none') && /^[a-z0-9-]+$/.test(pid) && /^[0-9a-f]{64}$/.test(shaOf[pid] || ''); };
+if (!Object.keys(profilesIn).some(cvOk)) throw new Error('CV profile is not approved or CV hash is not verified; sync stopped.');
+const pidOf = j => j.profile_id || summary.profile.id;
 const tz = summary.timezone || 'Africa/Casablanca';
 const nowDt = DateTime.now().setZone(tz);
-const jobs = REVIEW_QUEUES.flatMap(q => (summary.queues[q] || []).map(j => Object.assign({}, j, { queue: q })));
+// Records of a profile without an approved, hashed CV are not synced (never fingerprinted against another CV).
+const allJobs = REVIEW_QUEUES.flatMap(q => (summary.queues[q] || []).map(j => Object.assign({}, j, { queue: q })));
+const jobs = allJobs.filter(j => cvOk(pidOf(j)));
+const unsyncedProfile = allJobs.length - jobs.length;
 const unavailableIds = new Set([].concat(summary.queues.EXCLUDED || [], summary.queues.ANALYSIS_ERROR || []).map(j => j.application_id));
 const existing = $input.all().map(i => i.json).filter(r => r && r['Application ID']);
 const result = plan(jobs, existing, {
-  cvSha, profileId: summary.profile.id, now: nowDt.toFormat('dd/MM/yyyy HH:mm'), stamp: nowDt.toFormat('yyyyMMddHHmmss'),
+  cvOf: j => ({ cvSha: shaOf[pidOf(j)], profileId: pidOf(j) }), now: nowDt.toFormat('dd/MM/yyyy HH:mm'), stamp: nowDt.toFormat('yyyyMMddHHmmss'),
   nowIso: DateTime.now().toUTC().toISO({ suppressMilliseconds: true }), unavailableIds
 });
-return [{ json: { rows: result.rows, stats: result.stats, existing_rows: existing.length, existing_ids: existing.map(r => String(r['Application ID'])), fingerprints: result.rows.filter(r => !r['Application ID'].startsWith('AUDIT|') && r['Review Fingerprint']).map(r => r['Application ID'] + '=' + r['Review Fingerprint']) } }];
+return [{ json: { rows: result.rows, stats: Object.assign({}, result.stats, { unsyncedProfile }), existing_rows: existing.length, existing_ids: existing.map(r => String(r['Application ID'])), fingerprints: result.rows.filter(r => !r['Application ID'].startsWith('AUDIT|') && r['Review Fingerprint']).map(r => r['Application ID'] + '=' + r['Review Fingerprint']) } }];

@@ -5,7 +5,14 @@ const F = $('Filter Before Matching').first().json;
 const D = $('Parse Discovery JSON').first().json.data;
 const r08 = $('Run Duplicate Check (Workflow 08)').first().json;
 const fx = $('Synthetic Queue Fixtures').first().json;
-let m07 = null; try { m07 = $('Run Matching (Workflow 07)').first().json; } catch (e) { m07 = null; }
+// Step 13: one Workflow 07 call per CV profile (Matching Input groups the jobs); results and failures stay per profile.
+const PROFILE_OF = j => /^[a-z0-9-]+$/.test(j && j.discovery_profile || '') ? j.discovery_profile : C.default_profile;
+let groups = []; try { groups = $('Matching Input').all().map(i => i.json); } catch (e) { groups = []; }
+let m07s = []; try { m07s = $('Run Matching (Workflow 07)').all().map((it, k) => ({ ...it.json, _pid: (it.json.profile && it.json.profile.id) || (groups[it.pairedItem ? it.pairedItem.item : k] || {}).profile || null })); } catch (e) { m07s = []; }
+const okRuns = m07s.filter(m => !m.error && m.profile), sum = k => okRuns.reduce((n, m) => n + (Number(k(m)) || 0), 0);
+// Ollama statistics summed over the profile runs (null when Workflow 07 was not called or every run failed before Ollama).
+const m07 = okRuns.length ? { totals: { input: sum(m => (m.totals || {}).input) }, retries: sum(m => m.retries), ollamaFailures: sum(m => m.ollamaFailures), invalidAiJson: sum(m => m.invalidAiJson),
+  incompleteAnalyses: sum(m => m.incompleteAnalyses), model: okRuns[0].model || null, processingSeconds: sum(m => m.processingSeconds) } : null;
 const CATS = { ELIGIBLE: 'ELIGIBLE', MANUAL_REVIEW: 'MANUAL REVIEW', REJECT: 'REJECT', DUPLICATE: 'DUPLICATE', ANALYSIS_ERROR: 'ANALYSIS ERROR' };
 const key = (id, jobId) => String(id || '') + '|' + String(jobId || '');
 const arr = x => Array.isArray(x) ? x : x ? [x] : [];
@@ -24,12 +31,14 @@ function classifyQueue(d, m, sent, profileOk, techError) {
   if (['POSSIBLE_DUPLICATE', 'MANUAL_REVIEW'].includes(d.classification)) reasons.unshift(d.classification + ': ' + d.reason);
   if (arr(m.potentialDuplicates).length) reasons.push('Potential duplicate within this batch');
   const score = Number(m.score), missing = arr(m.missingMandatorySkills);
+  const lang = arr(m.languageWarnings).map(w => 'Language warning (advisory, profile levels unchanged): ' + w);
   const dupAction = 'Resolve the duplicate or history warning before review';
   if (dec === 'ELIGIBLE') {
-    if (score >= C.approval_min_score && !dupFlag && !missing.length && profileOk) return ['READY_FOR_APPROVAL', ['ELIGIBLE with score ' + score], 'Human approval required before any draft or application'];
+    if (score >= C.approval_min_score && !dupFlag && !missing.length && profileOk) return ['READY_FOR_APPROVAL', ['ELIGIBLE with score ' + score, ...lang], 'Human approval required before any draft or application'];
     if (score < C.approval_min_score) reasons.push('Eligible but score ' + score + ' is below ' + C.approval_min_score);
     if (missing.length) reasons.push('Unresolved mandatory requirements');
     if (!profileOk) reasons.push('CV profile not verified as approved and current');
+    reasons.push(...lang);
     return ['STANDARD_REVIEW', reasons, dupFlag ? dupAction : 'Review manually'];
   }
   reasons.push(m.mainReason);
@@ -71,19 +80,22 @@ function verifiedDelivery(j, ids, recs, now) {
     preferred_channel: channels.includes(r.preferred_channel) ? r.preferred_channel : channels[0] || null, vacancy_url: url,
     attachments: { documents: names(at.documents), grouping: names(list(at.grouping).map(g => g && g.rule)) }, verified_on: new Date(r.verified_at).toISOString().slice(0, 10) };
 }
+// profileOk / techError: a value for all jobs, or a function of the job's CV profile id.
 function build(jobs, dups, toMatch, matches, profileOk, techError, recs = [], now = Date.now()) {
+  const per = (v, pid) => typeof v === 'function' ? v(pid) : v;
   const sent = new Map(toMatch.map(t => [t._index, t]));
   return jobs.map((j, i) => {
     const d = dups[i], t = sent.get(i), m = t ? matches.get(key(t.application_id, t.job_id)) : null;
-    const [queue, reasons, next] = classifyQueue(d, m, !!t, profileOk, techError);
+    const pid = PROFILE_OF(t || j);
+    const [queue, reasons, next] = classifyQueue(d, m, !!t, per(profileOk, pid), per(techError, pid));
     const hid = d && d.classification === 'EXISTING_UNSENT' ? d.matched_historical_id : null;
-    return { test_id: j.test_id, application_id: (t ? t.application_id : hid || j.application_id) || null, discovery_application_id: j.application_id || null,
+    return { test_id: j.test_id, profile_id: pid, application_id: (t ? t.application_id : hid || j.application_id) || null, discovery_application_id: j.application_id || null,
       job_id: j.job_id || null, company: j.company || null, title: j.title || null, location: j.location || null, job_url: j.job_url || null, application_method: j.application_method || null,
       application_email: j.application_email || null, verification: verifiedDelivery(j, [j.application_id, t && t.application_id, hid].filter(Boolean), recs, now), description: j.description ?? null, description_complete: j.description_complete === true,
       historical_status: d ? d.historical_status || null : null, duplicate_check: d ? d.classification : null,
       discovery_relevance: { score: j.relevance_score ?? null, match: j.relevance_match ?? null }, sent_to_matching: !!t,
       cv_match_score: m ? m.score : null, matching_decision: m ? m._decision : t ? 'NO RESULT' : 'NOT MATCHED (filtered before Ollama)', match_category: m ? m.category || null : null,
-      queue, matched_skills: m ? arr(m.matchedSkills) : [], missing_mandatory_qualifications: m ? arr(m.missingMandatorySkills) : [],
+      queue, language_warnings: m ? arr(m.languageWarnings) : [], matched_skills: m ? arr(m.matchedSkills) : [], missing_mandatory_qualifications: m ? arr(m.missingMandatorySkills) : [],
       review_reasons: reasons.filter(Boolean), recommended_next_action: next, may_apply: false };
   });
 }
@@ -114,10 +126,15 @@ function capacity(limitRaw, appliedDates, today, readyCount) {
 const applyCapacity = (q, cap) => q.READY_FOR_APPROVAL.forEach(r => { r.within_daily_capacity = r.rank <= cap.approval_slots; if (!r.within_daily_capacity) r.review_reasons.push('Exceeds remaining daily capacity; wait for a later day'); });
 
 // Real jobs
-const techError = m07 && m07.error ? String(m07.error.message || m07.error).slice(0, 200) : null;
-const profile = m07 && m07.profile ? m07.profile : null;
-const profileOk = !!profile && profile.status === 'approved' && profile.cv_hash_verified === true && profile.simulate === 'none';
-const records = build(D.jobs, r08.current.jobs, F.data.jobs, matchIndex(m07), profileOk, techError, $('Parse Employer Verification').first().json.data.records);
+const okRun = m => m && !m.error && m.profile;
+const profiles = Object.fromEntries(m07s.filter(okRun).map(m => [m.profile.id, m.profile]));
+const runOf = pid => m07s.find(m => m._pid === pid) || (m07s.length === 1 && !m07s[0]._pid ? m07s[0] : null);
+const techError = pid => { const m = runOf(pid); return m && m.error ? String(m.error.message || m.error).slice(0, 200) : null; };
+const profileOk = pid => { const p = profiles[pid]; return !!p && p.status === 'approved' && p.cv_hash_verified === true && p.simulate === 'none'; };
+// Legacy single-profile field for callers (default profile first); per-record truth is profile_id + profiles.
+const profile = profiles[C.default_profile] || Object.values(profiles)[0] || null;
+const matches = new Map(m07s.flatMap(m => [...matchIndex(m)]));
+const records = build(D.jobs, r08.current.jobs, F.data.jobs, matches, profileOk, techError, $('Parse Employer Verification').first().json.data.records);
 const queues = rank(records);
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: C.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const cap = capacity(r08.settings['Daily Application Limit'], r08.history.applied_dates, today, queues.READY_FOR_APPROVAL.length);
@@ -126,7 +143,7 @@ const sentIds = new Set(F.data.jobs.map(j => j._index));
 const checks = {
   every_record_accounted_once: records.length === D.jobs.length && C.queue_order.reduce((n, k) => n + queues[k].length, 0) === D.jobs.length,
   blocked_never_sent_to_ollama: r08.current.jobs.every((d, i) => C.match_classes.includes(d.classification) || !sentIds.has(i)),
-  workflow_07_received_only_filtered_jobs: m07 ? (m07.totals || {}).input === F.data.jobs.length : F.data.jobs.length === 0,
+  workflow_07_received_only_filtered_jobs: m07s.length ? m07s.filter(okRun).reduce((n, m) => n + ((m.totals || {}).input || 0), 0) + F.data.jobs.filter(j => { const m = runOf(PROFILE_OF(j)); return !okRun(m); }).length === F.data.jobs.length : F.data.jobs.length === 0,
   existing_unsent_keep_historical_ids: records.filter(r => r.duplicate_check === 'EXISTING_UNSENT').every((r, _, a) => { const d = r08.current.jobs[records.indexOf(r)]; return r.application_id === d.matched_historical_id; }),
   rejected_never_ready: !queues.READY_FOR_APPROVAL.some(r => r.matching_decision !== 'ELIGIBLE'),
   manual_reviews_never_ready: !queues.READY_FOR_APPROVAL.some(r => r.matching_decision === 'MANUAL REVIEW'),
@@ -144,7 +161,7 @@ const profileTest = build([fx.jobs[0]], [fx.dups[0]], [{ ...F.synthetic_selectio
 const emptyIdx = ['Q10', 'Q11'].map(t => fx.jobs.findIndex(j => j.test_id === t));
 const emptyTest = rank(build(emptyIdx.map(i => fx.jobs[i]), emptyIdx.map(i => fx.dups[i]), F.synthetic_selection.toMatch.filter(t => emptyIdx.includes(t._index)).map(t => ({ ...t, _index: emptyIdx.indexOf(t._index) })), synMatches, true, null)).READY_FOR_APPROVAL.length;
 const capResults = fx.capacity_cases.map(c => ({ id: c.id, ...capacity(c.limit, c.dates, fx.today, c.ready) }));
-return [{ json: { today, timezone: C.timezone, profile, capacity: cap, queues, checks, ollama, held_before_matching: F.held,
+return [{ json: { today, timezone: C.timezone, profile, profiles, matching_runs: m07s.map(m => ({ profile: m._pid, error: m.error ? String(m.error.message || m.error).slice(0, 200) : null, jobs: (m.totals || {}).input ?? null })), capacity: cap, queues, checks, ollama, held_before_matching: F.held,
   synthetic: { records: synRecords.map(r => ({ test_id: r.test_id, queue: r.queue, application_id: r.application_id, sent: r.sent_to_matching })), ready_ranks: synQueues.READY_FOR_APPROVAL.map(r => r.test_id), profile_unverified_queue: profileTest, empty_ready_count: emptyTest, capacity: capResults,
   verification: fx.verification_cases.map(c => { const v = verifiedDelivery(c.job, [c.job.application_id], c.recs, fx.verification_now); return { id: c.id, actual: [v.status, v.channels.join('+') || '-', v.email || '-'].join(' | ') }; }),
   email_first: rank([['A', 88, 0], ['B', 85, 1], ['C', 84, 1], ['D', 91, 0]].map(([company, s, m]) => ({ company, queue: 'READY_FOR_APPROVAL', cv_match_score: s, discovery_relevance: {}, verification: { channels: m ? ['EMAIL'] : [] } }))).READY_FOR_APPROVAL.map(r => r.company).join('') } } }];

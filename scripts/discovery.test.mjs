@@ -31,6 +31,18 @@ const job = (company, desc, location = 'Berlin') => ({ company, title: 'Email Sp
 const D = 'Ihre Aufgaben: Versand von E-Mail-Kampagnen, Pflege der Empfängerlisten, Monitoring der Zustellbarkeit und Reporting an das Team';
 assert.equal(duplicateOf(p, job('X GmbH', D), job('X GmbH Süd', D))?.level, 'confirmed');
 assert.equal(duplicateOf(p, job('X GmbH', D), job('Y GmbH', 'Ganz andere Aufgaben im Vertrieb'))?.level, undefined);
+// Step 13: CV selection between profiles; email marketing is never software experience and vice versa.
+{
+  const { bestProfile } = await import('./discovery.mjs');
+  const P2 = [p, loadProfile('fullstack')];
+  const pick = (title, description) => { const b = bestProfile(P2, { title, description }); return b.rel.keep ? b.prof.profile : null; };
+  assert.equal(pick('Junior Full Stack Developer (m/w/d)', 'Entwicklung mit React, TypeScript, Java Spring Boot, REST APIs, PostgreSQL.'), 'fullstack');
+  assert.equal(pick('E-Mail Marketing Manager (m/w/d)', 'Versand von E-Mail-Kampagnen mit Brevo, HTML-Templates, Zustellbarkeit.'), 'email-marketing');
+  assert.equal(pick('Go Developer (m/w/d)', 'Backend-Entwicklung in Go, Docker, PostgreSQL, REST API.'), 'fullstack');
+  for (const t of ['Senior Backend Developer', 'Lead Java Engineer', 'Software Architect', 'Software Development Manager', 'Werkstudent Softwareentwicklung', 'Ausbildung Fachinformatiker'])
+    assert.equal(pick(t, 'Java, Spring Boot, REST APIs, PostgreSQL, Go'), null, t);
+  assert.equal(pick('Embedded Softwareentwickler (m/w/d)', 'C++ Firmware für Mikrocontroller, SPS'), null);
+}
 console.log('unit asserts ok');
 
 const file = process.argv[2] || 'local-files/jobs/baseline/pilot-jobs-v1.json';

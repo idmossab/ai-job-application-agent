@@ -46,6 +46,8 @@ return [{
       experience: { jobs, byProfile },
       skills,
       languages,
+      // Step 13: shared, verified education (personal.json); completed only counts, never assumed equivalent to a German credential.
+      education: (per.education || []).map(e => ({ program: e.program, level: e.level || null, completed: e.completed === true, fields: e.fields || [], zab_evaluation: !!e.zab_evaluation })),
       gaps: p.gaps_not_in_cv || []
     }
   }

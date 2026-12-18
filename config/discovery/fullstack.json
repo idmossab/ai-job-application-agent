@@ -1,0 +1,93 @@
+{
+  "profile": "fullstack",
+  "description": "Junior full stack / backend / web development and entry-level automation (project-based training, no professional software employment). Regexes are case-insensitive JavaScript patterns.",
+  "search": {
+    "keywords_direct": [
+      "Junior Full Stack Developer",
+      "Junior Fullstack Entwickler",
+      "Junior Backend Developer",
+      "Junior Backend Entwickler",
+      "Junior Softwareentwickler",
+      "Junior Software Developer",
+      "Go Developer",
+      "Golang Entwickler",
+      "Junior Java Developer",
+      "Junior Java Entwickler",
+      "Junior Webentwickler",
+      "Junior Web Developer"
+    ],
+    "keywords_related": [
+      "Softwareentwickler Berufseinsteiger",
+      "Junior Automation Developer",
+      "Junior Integration Developer",
+      "Prozessautomatisierung Junior",
+      "Junior Anwendungsentwickler"
+    ],
+    "prefilter_title": "develop|entwickl|engineer|programmier|full[\\s-]?stack|backend|software|web|java|golang|\\bgo\\b|automati|integration"
+  },
+  "title": {
+    "direct": "(full[\\s-]?stack|back[\\s-]?end|software|web|java|golang|\\bgo\\b|anwendungs)[\\s-]*(developer|entwickler|engineer)|softwareentwickler|webentwickler|anwendungsentwickler|(automation|automatisierungs?|integration)[\\s-]*(developer|entwickler|engineer)",
+    "related": "developer|entwickler|engineer|programmierer|front[\\s-]?end",
+    "exclude": "\\b(senior|sr\\.?|lead|teamlead|team[\\s-]lead|head|director|direktor|chief|principal|staff|architect|architekt|manager|managerin|vp|cto)\\b|leiter|leitung|werkstudent|praktik|ausbildung|azubi|minijob|aushilfe|freelance|duales studium|abschlussarbeit|thesis",
+    "review": "(?!)"
+  },
+  "leadership": "führungserfahrung|personalverantwortung|disziplinarische|mitarbeiterführung|führung (eines|des|von) (teams?|mitarbeit)|teamleitung|team leadership|people management|lead(ing)? a team|manag(e|ing) a team|direct reports",
+  "signals": {
+    "strong": {
+      "go": "\\bgo(lang)?\\b",
+      "java": "\\bjava\\b(?!script)",
+      "spring": "spring[\\s-]?boot|\\bspring\\b",
+      "rest_api": "rest[\\s-]?(ful)?[\\s-]?api|\\brest\\b",
+      "typescript": "typescript",
+      "react_next": "\\breact\\b|next\\.?js",
+      "angular": "angular",
+      "postgres_sqlite": "postgres|sqlite",
+      "full_stack": "full[\\s-]?stack",
+      "backend_dev": "backend[\\s-]?(entwicklung|development)|back[\\s-]end",
+      "websockets": "websocket"
+    },
+    "medium": {
+      "javascript": "javascript|\\bjs\\b",
+      "html_css": "html|css",
+      "sql": "\\bsql\\b",
+      "docker": "docker",
+      "git": "\\bgit(hub|lab)?\\b",
+      "linux": "linux",
+      "automation": "n8n|automatisier|automation|workflow",
+      "python_bash": "python|bash|shell",
+      "api_design": "api"
+    }
+  },
+  "avoid_focus": {
+    "embedded": "embedded|firmware|c\\+\\+|\\bsps\\b|\\bplc\\b|fpga|mikrocontroller",
+    "mobile": "\\bios\\b|android|swift|kotlin|flutter",
+    "sap": "\\bsap\\b|abap",
+    "dotnet": "\\.net\\b|c#",
+    "php_cms": "\\bphp\\b|wordpress|magento|typo3|shopware",
+    "data_ml": "machine learning|data scien|deep learning",
+    "sales_support": "vertrieb|\\bsales\\b|support[\\s-]?hotline|1st[\\s-]level"
+  },
+  "incidental": "@|kontakt|ansprechpartner|bewerb|apply|application|datenschutz|privacy|benefit|wir bieten|das bieten wir|we offer|vergünstigung|rabatt|discount|jobrad|telefon|\\btel\\.|phone",
+  "agency_boilerplate": "personalvermittlung|direktvermittlung|arbeitnehmerüberlassung|personaldienstleist|unser(en)? kunden?|für ein unternehmen|im auftrag|for our client|on behalf of",
+  "weights": {
+    "title_direct": 6,
+    "title_related": 2,
+    "strong": 3,
+    "medium": 1,
+    "avoid_title": 4,
+    "avoid_description": 1
+  },
+  "thresholds": {
+    "direct_min_email": 3,
+    "related_min_email": 6,
+    "related_min_strong": 2,
+    "generic_min_email": 9,
+    "generic_min_strong": 3
+  },
+  "duplicates": {
+    "company_aliases": {},
+    "legal_forms": "gmbh|ag|se|kg|kgaa|mbh|ohg|ug|e\\.?v\\.?|co\\.?|ltd|inc|llc|wpg|partmbb|holding",
+    "confirm_similarity": 0.8,
+    "potential_similarity": 0.6
+  }
+}

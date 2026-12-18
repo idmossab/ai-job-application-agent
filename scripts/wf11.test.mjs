@@ -52,15 +52,15 @@ try {
   // WF09 with fictional discovery jobs; WF07/WF08 outputs stubbed. spec: id -> { dec, cls, missing, desc }
   const rules = JSON.parse(w09.nodes.find(n => n.name === 'Configuration').parameters.assignments.assignments.find(a => a.name === 'rules').value);
   let profileOut = { id: 'demo-email', status: 'approved', cv_hash_verified: true, simulate: 'none' };
-  const wf09 = specs => {
+  const wf09 = (specs, runs) => { // runs(m07): optional Workflow 07 output items, one per CV profile (Step 13)
     const ids = Object.keys(specs), m07 = { ELIGIBLE: [], MANUAL_REVIEW: [], REJECT: [], DUPLICATE: [], ANALYSIS_ERROR: [], profile: profileOut, totals: { input: 0 } };
-    const jobs = ids.map((id, i) => ({ application_id: id, job_id: `fixture:${id}`, company: `Fiktiv ${i} GmbH`, title: 'E-Mail-Marketing Manager (m/w/d)', location: 'Köln',
+    const jobs = ids.map((id, i) => ({ application_id: id, discovery_profile: specs[id].profile || profileOut.id, job_id: `fixture:${id}`, company: `Fiktiv ${i} GmbH`, title: 'E-Mail-Marketing Manager (m/w/d)', location: 'Köln',
       job_url: `https://jobs.example.org/${id}`, application_email: specs[id].route === 'PORTAL' ? null : 'jobs@example.org', application_method: specs[id].route === 'PORTAL' ? 'external: https://jobs.example.org/apply' : 'email', relevance_score: 70, description_complete: true,
       description: specs[id].desc || 'Fiktive Stelle im E-Mail-Marketing. Aufgaben: Newsletter planen, Verteiler pflegen und HTML-Vorlagen anpassen. '.repeat(3) }));
     const r08 = { current: { jobs: ids.map(id => ({ application_id: id, classification: specs[id].cls || 'NEW', reason: 'fixture', matched_historical_id: null, historical_status: null, warnings: [] })) },
       settings: { 'Daily Application Limit': '50' }, history: { applied_dates: {} } };
     for (const id of ids) if (['NEW', 'EXISTING_UNSENT'].includes(specs[id].cls || 'NEW')) { m07.totals.input++;
-      m07[specs[id].dec || 'ELIGIBLE'].push({ application_id: id, job_id: `fixture:${id}`, score: specs[id].score ?? (specs[id].dec ? 80 : 90), category: 'Email Marketing', matchedSkills: ['newsletter'],
+      m07[specs[id].dec || 'ELIGIBLE'].push({ application_id: id, job_id: `fixture:${id}`, score: specs[id].score ?? (specs[id].dec ? 80 : 90), category: 'Email Marketing', matchedSkills: ['newsletter'], languageWarnings: specs[id].lang || [],
         missingMandatorySkills: specs[id].missing || [], mainReason: 'fixture', potentialDuplicates: [] }); }
     // Employer verification (fictional): every job verified; default route EMAIL, else PORTAL or BOTH, with attachment facts.
     const records = jobs.map(j => { const route = specs[j.application_id].route || 'EMAIL', mail = route !== 'PORTAL';
@@ -71,9 +71,10 @@ try {
         attachments: specs[j.application_id].att || { documents: ['cover_letter', 'cv'], grouping: [] } }; });
     const n = { Configuration: J({ rules, started_at: new Date().toISOString() }), 'Parse Discovery JSON': J({ data: { jobs, duplicates: { confirmed: [], potential: [] } } }),
       'Parse Employer Verification': J({ data: { records } }),
-      'Run Duplicate Check (Workflow 08)': J(r08), 'Run Matching (Workflow 07)': J(m07) };
+      'Run Duplicate Check (Workflow 08)': J(r08), 'Run Matching (Workflow 07)': runs ? runs(m07) : J(m07) };
     n['Synthetic Queue Fixtures'] = run(code(w09, 'Synthetic Queue Fixtures'), n);
     n['Filter Before Matching'] = run(code(w09, 'Filter Before Matching'), n);
+    if (runs) n['Matching Input'] = run(code(w09, 'Matching Input'), n, n['Filter Before Matching']);
     n['Build Review Queues'] = run(code(w09, 'Build Review Queues'), n);
     n['Expected Outcomes (Test Oracle)'] = run(code(w09, 'Expected Outcomes (Test Oracle)'), n);
     assert.equal(n['Expected Outcomes (Test Oracle)'][0].json.failed.length, 0);
@@ -274,13 +275,14 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   human('APP-Z00001', 'Skip'); // keeps the next scenario's human approval separate
   const spell = join(T, 'spell.sh'); writeFileSync(spell, '#!/bin/sh\ncat >/dev/null\n', { mode: 0o755 }); process.env.SPELL_BIN = spell; // no German dictionary in tests
   mkdirSync(join(LF, 'queue/policy'), { recursive: true });
-  Object.assign(specs, { 'APP-POL0001': {}, 'APP-POL0002': { score: 84 }, 'APP-POL0003': { route: 'PORTAL' }, 'APP-POL0004': { missing: ['Führerschein Klasse B'] }, 'APP-POL0005': {} });
+  Object.assign(specs, { 'APP-POL0001': { lang: ['German C1 required, profile has B1'] }, 'APP-POL0002': { score: 84 }, 'APP-POL0003': { route: 'PORTAL' }, 'APP-POL0004': { missing: ['Führerschein Klasse B'] }, 'APP-POL0005': {} });
   summary = wf09(specs);
   wf10(summary);
   const polIds = x => x.batches.flatMap(b => b.application_ids).filter(id => id.startsWith('APP-POL'));
   assert.deepEqual(polIds(wf11(summary)), [], 'policy disabled: nothing without a human');
   s = wf11(summary, { auto: true, limit: 1 });
-  assert.deepEqual(polIds(s), ['APP-POL0001'], JSON.stringify(s.stats.auto_policy));
+  assert.deepEqual(polIds(s), ['APP-POL0001'], JSON.stringify(s.stats.auto_policy)); // a language gap is advisory: still automatic
+  assert.match(row('APP-POL0001')['Review Reasons'], /Language warning \(advisory, profile levels unchanged\): German C1 required, profile has B1/, 'visible in the sheet');
   const nq = Object.fromEntries(s.stats.auto_policy.not_qualified.map(x => [x.application_id, x.reasons.join('; ')]));
   assert.match(nq['APP-POL0005'], /daily automatic limit/); assert.ok(!nq['APP-POL0002'] || /score 84/.test(nq['APP-POL0002']));
   for (const id of ['APP-POL0002', 'APP-POL0003', 'APP-POL0004']) assert.ok(!polIds(s).includes(id), id + ' stays in manual review');
@@ -338,6 +340,30 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   assert.throws(() => wf11(wf09(specs)), /not approved and verified/);
   await drain();
   assert.match(last('APP-Z00001'), /revoked|CV/);
+
+  // Step 13: two CV profiles. An unapproved profile's run fails alone; records keep their own profile and CV.
+  {
+    profileOut = { id: 'demo-email', status: 'approved', cv_hash_verified: true, simulate: 'none' };
+    const two = { 'APP-PE0001': {}, 'APP-PF0001': { profile: 'demo-fs' } };
+    const only = (m, ids, profile) => { const o = { ...m, profile, totals: { input: ids.length } }; for (const k of ['ELIGIBLE', 'MANUAL_REVIEW', 'REJECT', 'DUPLICATE', 'ANALYSIS_ERROR']) o[k] = m[k].filter(r => ids.includes(r.application_id)); return o; };
+    const pending = m => [{ json: only(m, ['APP-PE0001'], profileOut) }, { json: { error: { message: 'demo-fs.json: profile not approved: stopped' } }, pairedItem: { item: 1 } }];
+    const s2 = wf09(two, pending), q = id => Object.entries(s2.queues).find(([, rs]) => rs.some(r => r.application_id === id));
+    const rec = id => q(id)[1].find(r => r.application_id === id);
+    assert.equal(q('APP-PE0001')[0], 'READY_FOR_APPROVAL'); assert.equal(rec('APP-PE0001').profile_id, 'demo-email');
+    assert.equal(q('APP-PF0001')[0], 'ANALYSIS_ERROR'); assert.match(rec('APP-PF0001').review_reasons.join(), /not approved/);
+    assert.deepEqual(s2.matching_runs.map(r => [r.profile, !!r.error]), [['demo-email', false], ['demo-fs', true]]);
+    // Both approved: WF10 fingerprints each record with its own CV hash and profile.
+    const fsP = { id: 'demo-fs', status: 'approved', cv_hash_verified: true, simulate: 'none' };
+    const s3 = wf09(two, m => [{ json: only(m, ['APP-PE0001'], profileOut) }, { json: only(m, ['APP-PF0001'], fsP) }]);
+    assert.equal(q.call(null, 'APP-PF0001') && Object.values(s3.queues).flat().find(r => r.application_id === 'APP-PF0001').queue, 'READY_FOR_APPROVAL');
+    const hashes = [{ json: { cvSha256: 'a'.repeat(64) }, binary: { data: { fileName: 'demo-email.pdf' } } }, { json: { cvSha256: 'b'.repeat(64) }, binary: { data: { fileName: 'demo-fs.pdf' } } }];
+    const plan = run(code(w10, 'Build Sync Plan'), { 'Run Review Queue (Workflow 09)': J(s3), 'Hash CV (SHA-256)': hashes }, [])[0].json;
+    const prof = id => plan.rows.find(r => r['Application ID'] === id)['CV Profile'];
+    assert.equal(prof('APP-PE0001'), 'demo-email'); assert.equal(prof('APP-PF0001'), 'demo-fs');
+    const plan1 = run(code(w10, 'Build Sync Plan'), { 'Run Review Queue (Workflow 09)': J(s3), 'Hash CV (SHA-256)': hashes.slice(0, 1) }, [])[0].json;
+    assert.deepEqual(plan1.rows.filter(r => !r['Application ID'].startsWith('AUDIT|')).map(r => r['Application ID']), ['APP-PE0001'], 'no CV hash: profile not synced');
+    assert.equal(plan1.stats.unsyncedProfile, 1);
+  }
 
   // Every generated version exists once; nothing outside the fixture was written.
   const generated = readdirSync(join(F, 'out'));

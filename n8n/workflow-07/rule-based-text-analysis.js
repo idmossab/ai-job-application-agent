@@ -34,6 +34,7 @@ function parseExperience(text) {
     let isPreferred = hasAny(low, T.preferred_markers);
     let mentionsExperience = false;
     let unrelatedContext = false;
+    let ceiling = false;
     search:
     for (const [kind, rx] of [['range', RX.range], ['plus', RX.plus], ['atLeast', RX.atLeast], ['plain', RX.plain]]) {
       for (const m of low.matchAll(new RegExp(rx.source, 'g'))) {
@@ -41,6 +42,8 @@ function parseExperience(text) {
         const exp = hasAny(win, T.experience_words);
         const unrelated = hasAny(win, T.unrelated_context_words);
         if (/\b(seit|since)\b/.test(low.slice(Math.max(0, m.index - 12), m.index))) continue;
+        // "(maximal 2 Jahre)" is an upper bound for entry-level roles, never a minimum
+        if (/(maximal|max\.?|höchstens|bis zu|up to|at most|no more than)\s*$/.test(low.slice(Math.max(0, m.index - 16), m.index))) { ceiling = true; break search; }
         if (kind === 'plain' && !exp) continue;
         if (unrelated && !exp) continue;
         years = toNum(m[1]);
@@ -51,6 +54,7 @@ function parseExperience(text) {
       }
     }
 
+    if (ceiling) { evidence.push({ kind: 'entry_level', years: 0, sentence: s }); continue; }
     if (years !== null && years !== undefined) {
       // numbers about the company, contract length, age etc. are not requirements; > 15 years is company history ("über 70 Jahre Erfahrung"), never a personal minimum
       if ((unrelatedContext && !mentionsExperience) || years > 15) {
@@ -138,7 +142,7 @@ const jobsById = Object.fromEntries($('Detect Duplicates').all().map(i => [i.jso
 const PARSER_SAMPLES = [
   'mindestens 5 Jahre Berufserfahrung', 'mind. 3 Jahre Erfahrung', '3+ years of experience', 'at least 3 years',
   '2-4 years of experience', 'Berufseinsteiger', 'erste Berufserfahrung', 'mehrjährige Berufserfahrung',
-  'Idealerweise 3 Jahre Erfahrung', 'Wir sind seit über 20 Jahren am Markt', 'Befristeter Vertrag für 2 Jahre', 'Wir blicken auf über 70 Jahre Erfahrung zurück'
+  'Idealerweise 3 Jahre Erfahrung', 'Wir sind seit über 20 Jahren am Markt', 'Befristeter Vertrag für 2 Jahre', 'Wir blicken auf über 70 Jahre Erfahrung zurück', 'erste Berufserfahrung (maximal 2 Jahre)'
 ];
 
 return $input.all().map((item, index) => {

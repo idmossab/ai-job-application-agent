@@ -15,7 +15,8 @@ const cvSkills = [
 const ambiguousCv = (cvOut.review_flags || []).filter(f => /two-column|not found in CV|check manually/i.test(f));
 const profile = { verified_skills_canonical: [] };
 const jobIndex = Object.fromEntries($('Detect Duplicates').all().map(i => [i.json.id, i.json]));
-const relatedKw = asObj(config.related_role_keywords);
+// Step 13: related-role words of the CV profile in use (default: the global email-marketing list).
+const relatedKw = ((asObj(config.matching_v2).profile_roles || {})[cvOut.profileId] || {}).related_keywords || asObj(config.related_role_keywords);
 const rules = asObj(config.matching_rules);
 
 const lower = v => String(v ?? '').toLowerCase();
@@ -119,7 +120,9 @@ return $input.all().map(item => {
   else if (unsupported.length) flags.push('AI duty/preferred facts without evidence ignored: ' + unsupported.length);
   // Items the AI called optional but the posting lists as required are evaluated as mandatory above; the move itself is a note.
   if ((an.classificationFlags || []).length) flags.push(...an.classificationFlags);
-  if ((an.languageConflicts || []).length) manual.push('Language conflict: ' + an.languageConflicts.join('; '));
+  // Languages are advisory for every profile (policy change after Step 13): shown as warnings, never a blocker or manual review.
+  const languageWarnings = [];
+  if ((an.languageConflicts || []).length) languageWarnings.push('Language conflict: ' + an.languageConflicts.join('; '));
   if ((an.languageWarnings || []).length) flags.push(...an.languageWarnings);
   if (r.inconsistent) manual.push('Extraction unresolved after one retry');
 
@@ -138,14 +141,15 @@ return $input.all().map(item => {
     const have = cvLang[l.language];
     const need = l.cefr || l.levelText || 'level not stated';
     const mapped = l.cefr || levelCefr(l.levelText); // conservative CEFR for "sehr gute", "fließend", "gute", ...
-    if (!have) { manual.push(l.language + ' required (' + need + '), not in CV'); continue; }
+    if (!have) { languageWarnings.push(l.language + ' required (' + need + '), not in CV'); continue; }
     const haveLevel = have.cefr_level || (NATIVE.some(n => lower(have.level_text).includes(n)) ? 'C2' : null);
-    if (!haveLevel) manual.push(l.language + ' required (' + need + '), CV level unknown ("' + have.level_text + '")');
-    else if (mapped && CEFR.indexOf(haveLevel) < CEFR.indexOf(mapped)) manual.push(l.language + ' ' + mapped + (l.cefr ? '' : ' (from "' + l.levelText + '")') + ' required, profile has ' + haveLevel);
+    if (!haveLevel) languageWarnings.push(l.language + ' required (' + need + '), CV level unknown ("' + have.level_text + '")');
+    else if (mapped && CEFR.indexOf(haveLevel) < CEFR.indexOf(mapped)) languageWarnings.push(l.language + ' ' + mapped + (l.cefr ? '' : ' (from "' + l.levelText + '")') + ' required, profile has ' + haveLevel);
     else if (mapped && !l.cefr) flags.push(l.language + ' "' + l.levelText + '" read as ' + mapped + ', profile has ' + haveLevel);
-    else if (!mapped && l.levelText) manual.push(l.language + ' required as "' + l.levelText + '" (level not mappable), profile has ' + haveLevel);
-    else if (!mapped) manual.push(l.language + ' required, level not stated');
+    else if (!mapped && l.levelText) languageWarnings.push(l.language + ' required as "' + l.levelText + '" (level not mappable), profile has ' + haveLevel);
+    else if (!mapped) languageWarnings.push(l.language + ' required, level not stated');
   }
+  flags.push(...languageWarnings.map(w => 'Language (advisory): ' + w));
 
   // 7. Work authorization / relocation
   if (rb.workAuthorizationOrRelocation.length) manual.push('Work authorization / relocation requirement found');
@@ -170,6 +174,7 @@ return $input.all().map(item => {
         rejectReasons: reject,
         manualReviewReasons: manual,
         flags,
+        languageWarnings,
         mandatoryRequirements: {
           experience: exp.status === 'mandatory_min' ? exp.mandatoryMin + '+ years' : exp.status,
           leadership: mandatoryLead.length > 0,

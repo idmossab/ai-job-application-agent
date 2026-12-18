@@ -67,7 +67,8 @@ function scoreJob(r) {
 
   // 4. Languages: unknown candidate level gets no credit, unknown job level gets half
   const reqLangs = r.ruleBased.languages.filter(l => !l.preferred);
-  if (reqLangs.length) {
+  // Advisory only: a language gap never lowers the score (shown as a warning instead).
+  if (reqLangs.length && S.languages_advisory !== true) {
     parts.languages = reqLangs.reduce((sum, l) => {
       const have = candLang[l.language];
       if (!have) return sum;

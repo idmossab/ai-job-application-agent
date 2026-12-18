@@ -116,6 +116,7 @@ function resolveDelivery(job, row, cvSha, profileId) {
 // Only verified e-mail applications: ELIGIBLE, READY_FOR_APPROVAL, score >= 85, no mandatory gaps, no warnings, no manual review.
 // Same copy in n8n/workflow-11/build-export-plan.js, workflow-12/evaluate-route.js, workflow-14/evaluate-plan.js.
 const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = 85;
+const LANG_ADVISORY = /^Language warning \(advisory/; // set by Workflow 09 from Workflow 07 languageWarnings
 function policyBlockers(rec) {
   const a = (rec && rec.approval) || {}, p = a.policy || {}, rv = (rec && rec.review) || {}, why = [];
   if (a.approved_via !== POLICY_VIA) return ['not an automatic policy approval'];
@@ -137,9 +138,15 @@ function policyBlockers(rec) {
 // worker inbox/processing/completed (the export ledger).
 const cfg = $('Configuration').first().json;
 const summary = $('Run Review Queue (Workflow 09)').first().json;
-const cvSha = String($('Hash CV (SHA-256)').first().json.cvSha256 || '');
 const P = summary.profile || {};
-if (!(P.status === 'approved' && P.cv_hash_verified === true && P.simulate === 'none' && /^[a-z0-9-]+$/.test(P.id || '') && /^[0-9a-f]{64}$/.test(cvSha)))
+// Step 13: each record uses the CV of its own profile (profile_id from Workflow 09). One hash item per CV file read;
+// a lone hash without a file name belongs to the legacy single profile.
+const profilesIn = summary.profiles && Object.keys(summary.profiles).length ? summary.profiles : summary.profile ? { [summary.profile.id]: summary.profile } : {};
+const hashItems = $('Hash CV (SHA-256)').all();
+const shaOf = Object.fromEntries(hashItems.map(it => { const b = Object.values(it.binary || {})[0]; const f = String(b && b.fileName || '').replace(/\.pdf$/, '');
+  return [f || (hashItems.length === 1 && summary.profile ? summary.profile.id : ''), String(it.json.cvSha256 || '')]; }));
+const cvOk = pid => { const p = profilesIn[pid]; return !!p && p.status === 'approved' && p.cv_hash_verified === true && (p.simulate === undefined || p.simulate === 'none') && /^[a-z0-9-]+$/.test(pid) && /^[0-9a-f]{64}$/.test(shaOf[pid] || ''); };
+if (!Object.keys(profilesIn).some(pid => cvOk(pid) && profilesIn[pid].simulate === 'none'))
   throw new Error('CV profile not approved and verified, or CV hash invalid: nothing exported.');
 const capturedAt = String(cfg.captured_at || ''); // taken before the sheet read (revocations must not postdate approvals made during the run)
 if (!ISO_UTC.test(capturedAt)) throw new Error('Configuration.captured_at must be UTC ISO');
@@ -191,9 +198,11 @@ function evaluate(id, row) {
   if (hd !== 'Approve' && !auto) r.push('Human Decision is ' + (hd || 'empty'));
   if (!base) return r.concat('not in the latest Workflow 09 review queues (stale, unavailable, excluded or analysis error)');
   if (!isReviewable(base)) r.push('duplicate, history or matching status not exportable');
+  const pid = base.profile_id || P.id, cvSha = shaOf[pid] || '';
+  if (!(cvOk(pid) && profilesIn[pid].simulate === 'none')) return r.concat('CV profile ' + pid + ' not approved and verified, or its CV hash is invalid');
   // The policy only ever uses the verified e-mail route (with EMAIL and PORTAL available it chooses EMAIL).
   const sel = auto && !String(row['Selected Channel'] || '').trim() ? Object.assign({}, row, { 'Selected Channel': 'EMAIL' }) : row;
-  const del = resolveDelivery(base, sel, cvSha, P.id), job = del.job, fp = del.fp; // job = facts with the approved channel and recipient
+  const del = resolveDelivery(base, sel, cvSha, pid), job = del.job, fp = del.fp; // job = facts with the approved channel and recipient
   if (del.error) r.push('delivery channel: ' + del.error);
   if (auto ? !del.accept.includes(row['Review Fingerprint']) : row['Review Fingerprint'] !== fp) r.push('review fingerprint differs: job facts, CV or profile changed since the review');
   const manual = needsAck(job), notes = String(row['User Notes'] || '').trim(), prior = ledger.get(id);
@@ -210,7 +219,7 @@ function evaluate(id, row) {
   if (String(job.description || '').trim().length < 200 || job.description_complete !== true) r.push('job description incomplete');
   if (r.length) return r;
   const rec = {
-    application_id: id, job_id: job.job_id, profile_id: P.id, application_status: 'Approved', duplicate_status: String(job.duplicate_check).toUpperCase(),
+    application_id: id, job_id: job.job_id, profile_id: pid, application_status: 'Approved', duplicate_status: String(job.duplicate_check).toUpperCase(),
     manual_review: manual, manual_review_ack: manual ? notes : null,
     review: { queue: job.queue, matching_decision: job.matching_decision, match_category: job.match_category,
       missing_mandatory_qualifications: job.missing_mandatory_qualifications || [], application_method: job.application_method },
@@ -220,7 +229,9 @@ function evaluate(id, row) {
   };
   if (auto) {
     rec.approval.policy = { rule: POLICY_VIA, min_score: POLICY_MIN_SCORE, score: base.cv_match_score, sheet_fingerprint: row['Review Fingerprint'],
-      warnings: (base.review_reasons || []).filter(x => !/^ELIGIBLE with score \d+$/.test(String(x))).concat(base.within_daily_capacity === false ? ['outside daily capacity'] : []) };
+      // Language gaps are advisory for every profile: recorded for the human, never a policy blocker.
+      language_warnings: (base.review_reasons || []).filter(x => LANG_ADVISORY.test(String(x))),
+      warnings: (base.review_reasons || []).filter(x => !/^ELIGIBLE with score \d+$/.test(String(x)) && !LANG_ADVISORY.test(String(x))).concat(base.within_daily_capacity === false ? ['outside daily capacity'] : []) };
     const why = policyBlockers(rec);
     if (!why.length && !(prior && prior.approved_at === at) && policyLeft <= 0) why.push('daily automatic limit (' + policyLimit + ') reached; next run');
     if (why.length) { policyNotQualified.push({ application_id: id, reasons: why }); return why.map(x => 'automatic policy: ' + x); }

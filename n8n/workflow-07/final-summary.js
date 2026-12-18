@@ -17,6 +17,7 @@ const fmt = r => {
     matchedSkills: r.score?.matching ?? [],
     missingMandatorySkills: r.decision.missingSkills,
     languageRequirements: r.decision.mandatoryRequirements.languages.join(', ') || 'none stated',
+    languageWarnings: r.decision.languageWarnings || [],
     applicationMethod: j.application_method, applicationEmailAdvertised: !!j.application_email,
     jobUrl: j.job_url, mainReason: category(r) === 'ANALYSIS ERROR' ? (r.httpError || r.parseError || 'invalid AI output') : r.decision.reason,
     recommendation: r.score?.recommendation ?? null,

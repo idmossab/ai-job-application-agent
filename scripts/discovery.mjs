@@ -67,6 +67,13 @@ export function scoreJob(prof, { title = '', description = '' }) {
   return { keep, match: keep ? cls : 'excluded', score, reasons, review };
 }
 
+// CV selection (Step 13): the profile whose rules keep the job with the highest score; else the first profile's verdict.
+export function bestProfile(profs, job) {
+  const all = profs.map((prof) => ({ prof, rel: scoreJob(prof, job) }));
+  const kept = all.filter((x) => x.rel.keep).sort((a, b) => b.rel.score - a.rel.score);
+  return kept[0] || all[0];
+}
+
 // --- duplicates ---
 export function companyKey(prof, name) {
   const alias = prof.duplicates.company_aliases[String(name).trim()];

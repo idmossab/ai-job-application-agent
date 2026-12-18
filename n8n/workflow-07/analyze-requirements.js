@@ -5,6 +5,9 @@ const rules = asObj(config.matching_rules);
 const M = asObj(config.matching_v2);
 const facts = $('Verify CV & Build Profile').first().json.candidate_facts;
 const jobs = Object.fromEntries($('Detect Duplicates').all().map(i => [i.json.id, i.json]));
+// Step 13: role per CV profile (category label, core concepts, title pattern, experience domain); default = email marketing.
+const PID = $('Verify CV & Build Profile').first().json.profileId;
+const ROLE = (M.profile_roles || {})[PID] || { label: 'Email Marketing', adjacent: 'Email-adjacent', core_concepts: M.email_concepts, title_pattern: M.email_title_pattern, domain: 'Email Marketing' };
 
 const lower = s => String(s ?? '').toLowerCase();
 // Expand coordinated German compounds: "E-Mail-/Newsletter-Marketing" -> "E-Mail-Marketing / Newsletter-Marketing"
@@ -22,6 +25,8 @@ const cvTexts = [...Object.values(facts.skills).flat().map(s => s.name), ...fact
 const cand = new Set(cvTexts.flatMap(conceptsOf));
 const emailMonths = facts.experience.jobs.filter(j => !j.pendingReview && j.domains.includes('Email Marketing')).reduce((s, j) => s + (j.months || 0), 0);
 if (emailMonths > 0) cand.add('email marketing');
+// Relevant professional months for THIS role: only employment whose title is in the role's domain (e-mail marketing is never software experience).
+const roleMonths = facts.experience.jobs.filter(j => !j.pendingReview && j.domains.includes(ROLE.domain)).reduce((s, j) => s + (j.months || 0), 0);
 const creditOf = c => cand.has(c) ? 1 : (M.partial_credit[c] && cand.has(M.partial_credit[c].from) ? M.partial_credit[c].credit : 0);
 
 // Section headings in the original posting
@@ -36,12 +41,29 @@ function headings(t) {
 }
 const sectionAt = (hs, pos) => { let k = 'unknown'; for (const h of hs) { if (h.pos <= pos) k = h.kind; else break; } return k; };
 
+// Step 13: education requirement vs verified completed education. No field named = any completed qualification; a named field must
+// match; Master/Diplom needs more than a Bachelor; a German credential (IHK, Fachinformatiker) without "vergleichbar" is only partial.
+function evalEducation(q, n) {
+  const base = { text: q.text, evidence: q.evidence, status: 'education', credit: 0 };
+  const done = (facts.education || []).filter(e => e.completed === true);
+  if (!done.length || (/(master|diplom|promotion|phd|doktor)/.test(n) && !/(bachelor|ausbildung|vergleichbar)/.test(n))) return base;
+  const fields = Object.entries(M.education_fields || {}).filter(([, rx]) => new RegExp(rx).test(n)).map(([f]) => f);
+  const specific = fields.length > 0 || /(im bereich|fachrichtung|schwerpunkt|studium der|studium in|degree in|ausbildung (als|zum|zur))/.test(n);
+  const hit = fields.length ? done.find(e => e.fields.some(f => fields.includes(f))) : specific ? null : done[0];
+  if (!hit) return base;
+  const german = /(fachinformatiker|ihk|staatlich anerkannt)/.test(n) && !/(vergleichbar|ähnlich|similar|equivalent|oder)/.test(n);
+  // Grades are not in the verified facts: a grade condition is never assumed met.
+  const grade = /(sehr gut|überdurchschnittlich|ausgezeichnet|hervorragend|excellent|above.average|first.class|\bnote\b|\bgpa\b)/.test(n);
+  const partial = german || grade;
+  return { ...base, status: partial ? 'partial' : 'education_met', credit: partial ? 0.5 : 1, matched: hit.program + (hit.zab_evaluation ? ' (ZAB evaluation)' : ' (foreign qualification)') + (grade ? '; grade not verifiable' : '') };
+}
+
 function evalItem(q) {
   const n = normSkill(q.text);
   const words = n.split(' ').length;
   if (words <= M.soft_max_words && M.soft_skill_words.some(w => n.includes(w)) && !M.hard_markers.some(h => n.includes(h))) return { text: q.text, status: 'soft', credit: null };
   if (words <= M.language_item_max_words && langRx.some(r => r.test(n)) && /(kenntnis|sprach|level|niveau|fließend|fluent|spoken|written|wort und schrift|[abc][12])/.test(n)) return { text: q.text, status: 'language', credit: null };
-  if (M.education_keywords.some(k => n.includes(k))) return { text: q.text, evidence: q.evidence, status: 'education', credit: 0 };
+  if (M.education_keywords.some(k => n.includes(k))) return evalEducation(q, n);
   const concepts = conceptsOf(q.text);
   const tools = toolsOf(q.text);
   if (!concepts.length && !tools.length && /(berufserfahrung|erfahrung|experience)/.test(n)) return { text: q.text, status: 'experience', credit: null };
@@ -86,8 +108,8 @@ return $input.all().map(item => {
   }
 
   // Role relevance from duties, mandatory requirements and title (bare newsletter mentions are not core email work)
-  const core = M.email_concepts.filter(x => x !== 'newsletter');
-  const emailWeight = cs => cs.length ? cs.filter(x => M.email_concepts.includes(x)).length / cs.length : 0;
+  const core = ROLE.core_concepts.filter(x => x !== 'newsletter');
+  const emailWeight = cs => cs.length ? cs.filter(x => ROLE.core_concepts.includes(x)).length / cs.length : 0;
   const respEval = responsibilities.map(q => {
     const cs = conceptsOf(q.text);
     return { text: q.text, concepts: cs, credit: cs.length ? cs.reduce((s, x) => s + creditOf(x), 0) / cs.length : null, emailWeight: emailWeight(cs), coreEmail: cs.some(x => core.includes(x)) };
@@ -96,11 +118,11 @@ return $input.all().map(item => {
   const reqItems = mandEval.filter(q => q.credit !== null);
   const dutyShare = respEval.length ? respEval.reduce((s, x) => s + x.emailWeight, 0) / respEval.length : 0;
   const reqShare = reqItems.length ? reqItems.reduce((s, q) => s + emailWeight(q.concepts || []), 0) / reqItems.length : 0;
-  const titleEmail = new RegExp(M.email_title_pattern, 'i').test(job.title || '') ? 1 : 0;
+  const titleEmail = new RegExp(ROLE.title_pattern, 'i').test(job.title || '') ? 1 : 0;
   const emailShare = Math.round((M.relevance_weights.duties * dutyShare + M.relevance_weights.requirements * reqShare + M.relevance_weights.title * titleEmail) * 100) / 100;
   const coreItems = respEval.filter(x => x.coreEmail).length + reqItems.filter(q => (q.concepts || []).some(x => core.includes(x))).length;
   const overlaps = coreItems >= M.adjacent_min_core_items;
-  const category = emailShare >= M.email_role_min_relevance ? 'Email Marketing' : overlaps ? 'Email-adjacent' : 'Other';
+  const category = emailShare >= M.email_role_min_relevance ? ROLE.label : overlaps ? ROLE.adjacent : 'Other';
   const emailDuties = respEval.filter(x => x.coreEmail).length;
 
   // Languages: AI-only or conflicting classifications need a human
@@ -123,7 +145,7 @@ return $input.all().map(item => {
       ...r,
       extracted: { ...ai, required_skills: mandatory.map(q => q.text), preferred_skills: preferred.map(q => q.text), required_languages: keptLangs, leadership_requirements: leadership },
       analysis: {
-        available: true, category, emailShare, emailDuties, emailMonthsCredited: category !== 'Other' ? emailMonths : 0, coreEmailItems: coreItems, relevanceParts: { dutyShare: Math.round(dutyShare * 100) / 100, reqShare: Math.round(reqShare * 100) / 100, titleEmail },
+        available: true, category, emailShare, emailDuties, emailMonthsCredited: category !== 'Other' ? roleMonths : 0, coreEmailItems: coreItems, relevanceParts: { dutyShare: Math.round(dutyShare * 100) / 100, reqShare: Math.round(reqShare * 100) / 100, titleEmail },
         mandatory: mandEval, preferred: preferred.map(evalItem), responsibilities: respEval,
         movedOutOfRequirements: moved, classificationFlags: flags, languageConflicts, languageWarnings: [...languageWarnings, ...leadershipWarnings],
         unsupportedFacts: r.unsupportedFacts || [],

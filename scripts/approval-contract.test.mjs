@@ -173,7 +173,7 @@ assert.equal(new Set(sheet.map(r => r['Application ID'])).size, sheet.length, 'n
 
 // 3. Full node with n8n stubs: refuses an unapproved profile; runs with an approved one.
 const DateTime = { now: () => { const d = { setZone: () => d, toUTC: () => d, toFormat: f => f.replace(/[a-zA-Z]/g, '0'), toISO: () => '2030-01-01T10:00:00Z' }; return d; } };
-const stub = (profile, cv = 'c'.repeat(64)) => ({ DateTime, $input: { all: () => [] }, $: n => ({ first: () => ({ json: n.startsWith('Hash') ? { cvSha256: cv } : { profile, timezone: 'UTC', queues: { READY_FOR_APPROVAL: [A] } } }) }) });
+const stub = (profile, cv = 'c'.repeat(64)) => ({ DateTime, $input: { all: () => [] }, $: n => { const it = { json: n.startsWith('Hash') ? { cvSha256: cv } : { profile, timezone: 'UTC', queues: { READY_FOR_APPROVAL: [A] } } }; return { first: () => it, all: () => [it] }; } });
 assert.throws(() => node(build, stub({ id: 'synthetic', status: 'stale', cv_hash_verified: true })), /not approved/);
 assert.throws(() => node(build, stub({ id: 'synthetic', status: 'approved', cv_hash_verified: true }, 'short')), /not approved/);
 const out = node(build, stub({ id: 'synthetic', status: 'approved', cv_hash_verified: true }))[0].json;

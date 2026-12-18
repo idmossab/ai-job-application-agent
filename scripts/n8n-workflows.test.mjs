@@ -190,20 +190,81 @@ assert.equal(lib11(rec), nodeApproval(rec));
   assert.equal(decide(T, D.replace('1 Jahr', '3 Jahre')).decision, 'REJECT');
   assert.equal(decide(T, D.replace('mindestens 1 Jahr', 'mehrjährige')).decision, 'MANUAL REVIEW');
   for (const t of ['Teamleitung E-Mail Marketing', 'Team Lead CRM', 'Head of CRM', 'Senior Email Marketing Manager']) assert.equal(decide(t, D).decision, 'REJECT', t);
-  assert.equal(decide('Newsletter Specialist', D + ' Englischkenntnisse auf C2-Niveau.').decision, 'MANUAL REVIEW');
+  assert.equal(decide('Newsletter Specialist', D + ' Englischkenntnisse auf C2-Niveau.').decision, 'ELIGIBLE'); // languages advisory
   assert.equal(decide(T, D + ' Wir blicken auf über 70 Jahre Erfahrung zurück.').decision, 'ELIGIBLE'); // company age is no requirement
   // Step 12D calibration: no stated experience is no gap; mapped language levels vs the profile; only requirement-level AI gaps block.
   const N = 'Ihre Aufgaben: Versand von E-Mail-Kampagnen und Newslettern.';
   assert.equal(decide(T, N).decision, 'ELIGIBLE');
   assert.equal(decide(T, N + ' Sehr gute Deutschkenntnisse.').decision, 'ELIGIBLE'); // C1 vs profile C1
-  assert.equal(decide(T, N + ' Deutsch auf Muttersprachniveau.').decision, 'MANUAL REVIEW'); // C2 > C1, never assumed
-  assert.equal(decide(T, N + ' Deutschkenntnisse erforderlich.').decision, 'MANUAL REVIEW'); // level not stated
+  // Languages are advisory: never a blocker, always a visible warning; the profile level is reported as it is.
+  const c2 = decide(T, N + ' Deutsch auf Muttersprachniveau.');
+  assert.equal(c2.decision, 'ELIGIBLE'); assert.match(c2.languageWarnings.join(), /^German/); assert.match(c2.flags.join(), /Language \(advisory\)/);
+  const gap = decide(T, N + ' Deutschkenntnisse auf C2-Niveau.');
+  assert.equal(gap.decision, 'ELIGIBLE'); assert.match(gap.languageWarnings.join(), /German C2 required, profile has C1/);
+  const ns = decide(T, N + ' Deutschkenntnisse erforderlich.');
+  assert.equal(ns.decision, 'ELIGIBLE'); assert.match(ns.languageWarnings.join(), /German required, level not stated/);
+  assert.equal(decide(T, N + ' Sehr gute Deutschkenntnisse.').languageWarnings.length, 0);
+  // Other blockers are unchanged next to a language gap.
+  assert.equal(decide(T, D.replace('1 Jahr', '3 Jahre') + ' Deutsch auf Muttersprachniveau.').decision, 'REJECT');
+  assert.equal(decide('Senior Email Marketing Manager', N + ' Deutsch C2.').decision, 'REJECT');
+  assert.equal(decide(T, N + ' Deutsch C2.', false, { mandatory: [{ text: 'Studium Marketing', status: 'education', credit: 0 }] }).decision, 'MANUAL REVIEW');
   assert.equal(decide(T, N, false, { unsupportedFacts: [{ field: 'responsibilities' }], classificationFlags: ['Marked optional by AI but not optional in the posting: X'] }).decision, 'ELIGIBLE');
   assert.equal(decide(T, N, false, { unsupportedFacts: [{ field: 'mandatory_qualifications' }] }).decision, 'MANUAL REVIEW');
   assert.equal(decide(T, N, false, { mandatory: [{ text: 'Studium Marketing', status: 'education', credit: 0 }] }).decision, 'MANUAL REVIEW'); // never invented
   { const n = { Configuration: J(config), 'Verify CV & Build Profile': J(cv), 'Detect Duplicates': J({ id: 'J', title: T, description: N, potentialDuplicates: [] }) };
     const [rb] = run(code('07', 'Rule-Based Text Analysis'), n, J({ jobId: 'J' }));
     assert.equal(run(code('07', 'Decision Engine'), n, J({ ...rb.json, extracted: { minimum_experience_years: 3, leadership_requirements: [], required_languages: [] }, analysis: { mandatory: [] } }))[0].json.decision.decision, 'MANUAL REVIEW', 'AI-only years need a human'); }
+}
+
+// WF07 policy: a language gap never lowers the score (advisory); with the switch off the old scoring returns.
+{
+  const config = cfg('07'), facts = { skills: { tools: [{ name: 'Brevo' }] }, professional_experience: [{ responsibilities: ['Versand von E-Mail-Kampagnen'] }],
+    experience: { jobs: [] }, languages: [{ language: 'German', cefr_level: 'B1' }, { language: 'English', cefr_level: 'B1' }] };
+  const score = (cfgOver) => run(code('07', 'Job Scoring'), { Configuration: J(cfgOver), 'Verify CV & Build Profile': J({ candidate_facts: facts }),
+    'Detect Duplicates': J({ id: 'J', title: 'E-Mail Marketing Manager', description: 'Deutsch C2' }) },
+    J({ jobId: 'J', ruleBased: { languages: [{ language: 'German', cefr: 'C2', preferred: false }], experience: { status: 'not_stated' } }, extracted: {}, decision: { decision: 'ELIGIBLE', relevantExperience: { confirmedMonths: 0 } },
+      analysis: { mandatory: [], preferred: [], responsibilities: [], relevanceParts: {} } }))[0].json.score;
+  assert.equal(score(config).breakdown.languages, 'n/a');
+  const off = { ...config, scoring: JSON.stringify({ ...JSON.parse(config.scoring), languages_advisory: false }) };
+  assert.equal(score(off).breakdown.languages, '0/10');
+}
+
+// WF07 (Step 13): CV profile chosen per call; software role and education judged on verified facts only.
+{
+  const config = cfg('07');
+  const sub = p => ({ Configuration: J(config), 'Sub-workflow Trigger': J({ profile: p, data: { jobs: [] } }) });
+  assert.deepEqual(run(code('07', 'Profile File Paths'), sub('fullstack')).map(i => i.json.expectedId), ['personal', 'fullstack']);
+  assert.deepEqual(run(code('07', 'Profile File Paths'), { Configuration: J(config) }).map(i => i.json.expectedId), ['personal', 'email-marketing']);
+  assert.throws(() => run(code('07', 'Profile File Paths'), sub('../x')), /Invalid active_profile/);
+  const prof = (id, status) => ({ meta: { schema: 'cv-profile/v1', profile_id: id, status, source_cv: 'cvs/' + id + '.pdf', cv_sha256: 'a'.repeat(64) } });
+  const per = { meta: { schema: 'personal/v1', status: 'approved' } };
+  const lv = (p) => run(code('07', 'Load & Validate Profiles'), { ...sub('fullstack'), 'Profile File Paths': [{ json: { expectedId: 'personal' } }, { json: { expectedId: 'fullstack' } }] }, [{ json: { data: per } }, { json: { data: p } }]);
+  assert.throws(() => lv(prof('fullstack', 'pending_review')), /not approved: stopped/, 'an unreviewed profile never matches');
+  assert.equal(lv(prof('fullstack', 'approved'))[0].json.profileId, 'fullstack');
+
+  const edu = [{ program: 'Vertiefungsstudium in Informatik (Bac+3)', completed: true, fields: ['computer science'] }, { program: 'Fachtechniker für Softwareentwicklung', completed: true, fields: ['software development'] },
+    { program: 'Hochschulabschluss in Physik', completed: true, fields: ['physics', 'natural sciences'], zab_evaluation: true }, { program: 'Zone01', completed: false, fields: ['software development'] }];
+  const facts = { skills: { backend: ['Go', 'Java', 'Spring Boot', 'REST APIs'].map(name => ({ name })), frontend: ['TypeScript', 'React'].map(name => ({ name })) },
+    professional_experience: [{ responsibilities: ['Versand von E-Mail-Kampagnen'] }], experience: { jobs: [{ label: 'E-Mail-Marketing', months: 24, domains: ['Email Marketing'], pendingReview: false }] }, languages: [], education: edu };
+  const desc = 'Ihre Aufgaben: Entwicklung von REST APIs in Java und Spring Boot. Ihr Profil: Abgeschlossenes Studium der Informatik oder vergleichbare Qualifikation. Erste Erfahrung mit React.';
+  const analyze = (pid, mand, d = desc) => run(code('07', 'Analyze Requirements'), { Configuration: J(config), 'Verify CV & Build Profile': J({ profileId: pid, candidate_facts: facts }),
+    'Detect Duplicates': J({ id: 'J', title: 'Junior Backend Developer (m/w/d)', description: d }) },
+    J({ jobId: 'J', jsonValid: true, ruleBased: { languages: [] }, extracted: { responsibilities: [{ text: 'Entwicklung von REST APIs in Java und Spring Boot', evidence: 'Entwicklung von REST APIs in Java und Spring Boot' }],
+      mandatory_qualifications: mand.map(x => ({ text: x, evidence: x })), preferred_qualifications: [], leadership_requirements: [], required_languages: [] } }))[0].json.analysis;
+  const a1 = analyze('fullstack', ['Abgeschlossenes Studium der Informatik oder vergleichbare Qualifikation', 'Erste Erfahrung mit React']);
+  assert.equal(a1.category, 'Software Development'); assert.equal(a1.emailMonthsCredited, 0, 'two years of e-mail marketing are never software experience');
+  assert.deepEqual(a1.mandatory.map(q => [q.status, q.credit]), [['education_met', 1], ['met', 1]]);
+  assert.match(a1.mandatory[0].matched, /Informatik/);
+  const st = (pid, text) => analyze(pid, [text], desc + ' ' + text).mandatory[0];
+  assert.equal(st('fullstack', 'Abgeschlossene Ausbildung zum Fachinformatiker Anwendungsentwicklung').credit, 0.5, 'German credential without "vergleichbar": partial only');
+  assert.equal(st('fullstack', 'Abgeschlossenes Masterstudium Informatik').credit, 0, 'Bachelor never meets a Master requirement');
+  assert.equal(st('fullstack', 'Abgeschlossene Ausbildung oder Studium').credit, 1, 'generic requirement: a completed qualification exists');
+  assert.equal(st('email-marketing', 'Abgeschlossenes Studium im Bereich Marketing').credit, 0, 'no marketing degree is invented');
+  assert.equal(st('fullstack', 'Sehr guter Studienabschluss in Informatik').credit, 0.5, 'grades are never assumed');
+  const ex = d => run(code('07', 'Rule-Based Text Analysis'), { Configuration: J(config), 'Detect Duplicates': J({ id: 'J', title: 'Junior Go Developer', description: d }) }, J({ jobId: 'J' }))[0].json.ruleBased.experience;
+  assert.deepEqual([ex('Erste Berufserfahrung (maximal 2 Jahre) in Go.').status, ex('Erste Berufserfahrung (maximal 2 Jahre) in Go.').mandatoryMin], ['entry_level', 0], 'an upper bound is no minimum');
+  assert.equal(ex('Mindestens 2 Jahre Berufserfahrung in Go.').mandatoryMin, 2);
+  assert.equal(analyze('email-marketing', ['Erste Erfahrung mit React']).category === 'Software Development', false);
 }
 
 console.log(`n8n-workflows tests ok (WF12 ${o12.passed}/${o12.total}, WF13 ${o13.passed}/${o13.total}, WF13 guard, WF14 self-tests, WF15 ${t15.self_tests.passed}/${t15.self_tests.total} + tracking/Dashboard + Gmail sent detection, n8n-sync switches)`);

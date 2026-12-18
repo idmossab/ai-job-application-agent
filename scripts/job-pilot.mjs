@@ -2,13 +2,15 @@
 // Real job discovery pilot. Reuses career-ops adapters (read-only import from CAREER_OPS_DIR).
 // Sources: Bundesagentur für Arbeit (API), Arbeitnow (feed), Personio company career pages (career-ops registry).
 // Only search keywords leave this machine; no candidate data is sent. Descriptions are untrusted text.
-// Env: CAREER_OPS_DIR, PILOT_PROFILE (email-marketing -> config/discovery/<name>.json), PILOT_OUT, PILOT_LIMIT (30),
+// Env: CAREER_OPS_DIR, PILOT_PROFILE ("email-marketing,fullstack" -> config/discovery/<name>.json; default: those with an approved CV profile;
+//      each job goes to its best profile),
+//      PILOT_OUT, PILOT_LIMIT (30, shared fairly between the profiles),
 //      PILOT_DAYS (30), PILOT_MAX_AGE_DAYS (90), PILOT_KEYWORDS ("a|b", overrides the profile), PILOT_PERSONIO_BOARDS (300, 0=off)
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadProfile, scoreJob, duplicateOf, companyKey, normTitle, city } from './discovery.mjs';
+import { loadProfile, bestProfile, duplicateOf, companyKey, normTitle, city } from './discovery.mjs';
 
 const env = process.env;
 const CO = env.CAREER_OPS_DIR || join(env.HOME, 'Desktop/career-ops');
@@ -19,8 +21,13 @@ const LIMIT = Number(env.PILOT_LIMIT || 30);
 const DAYS = Number(env.PILOT_DAYS || 30);
 const PERSONIO_BOARDS = Number(env.PILOT_PERSONIO_BOARDS ?? 300);
 const MAX_AGE_DAYS = Number(env.PILOT_MAX_AGE_DAYS || 90);
-const PROF = loadProfile(env.PILOT_PROFILE || 'email-marketing');
-const KEYWORDS = env.PILOT_KEYWORDS ? env.PILOT_KEYWORDS.split('|') : PROF.keywords;
+// Default: every discovery profile whose CV profile is approved (an unreviewed CV gets no discovery slots); PILOT_PROFILE overrides.
+const cvApproved = (id) => { try { return JSON.parse(readFileSync(join(ROOT, 'local-files/profiles', id + '.json'), 'utf8')).meta.status === 'approved'; } catch { return false; } };
+const PROF_IDS = env.PILOT_PROFILE ? env.PILOT_PROFILE.split(',').map((s) => s.trim()) : ['email-marketing', 'fullstack'].filter(cvApproved);
+if (!PROF_IDS.length) throw new Error('no discovery profile with an approved CV profile');
+const PROFS = PROF_IDS.map(loadProfile);
+const PROF = PROFS[0]; // duplicate and history keys only (same duplicate rules in every profile)
+const KEYWORDS = env.PILOT_KEYWORDS ? env.PILOT_KEYWORDS.split('|') : [...new Set(PROFS.flatMap((p) => p.keywords))];
 const partTimeTitle = (t) => /teilzeit|part[\s-]?time/i.test(t) && !/vollzeit|full[\s-]?time/i.test(t);
 
 const imp = (p) => import(join(CO, p));
@@ -64,14 +71,14 @@ const results = new Map(); // normalized URL -> job (no duplicates)
 const dupLog = { confirmed: [], potential: [] };
 
 function relevantTitle(src, title) {
-  if (PROF.re.exclude.test(title) || !PROF.re.prefilter.test(title)) return false;
+  if (!PROFS.some((p) => !p.re.exclude.test(title) && p.re.prefilter.test(title))) return false;
   S(src).relevant_titles++;
   return true;
 }
 
 function add(src, job) {
   const s = S(src);
-  const rel = scoreJob(PROF, job);
+  const { prof, rel } = bestProfile(PROFS, job);
   if (!rel.keep) { s.not_relevant++; return; }
   if (partTimeTitle(job.title)) { s.part_time++; return; }
   if (job.published_date && Date.now() - Date.parse(job.published_date) > MAX_AGE_DAYS * 864e5) { s.too_old = (s.too_old || 0) + 1; return; }
@@ -87,7 +94,7 @@ function add(src, job) {
     ...job,
     application_email: email,
     application_method: email ? 'email' : job.application_method,
-    discovery_profile: PROF.profile,
+    discovery_profile: prof.profile,
     relevance_score: rel.score,
     relevance_match: rel.match,
     relevance_reasons: rel.reasons,
@@ -167,7 +174,7 @@ const anList = await arbeitnow.fetch({ name: 'Arbeitnow', max_pages: 5 }, ctx);
 S('arbeitnow').listed = anList.length;
 for (const j of anList) {
   if (!relevantTitle('arbeitnow', j.title) || !/germany|deutschland|berlin|münchen|munich|hamburg|köln|cologne|frankfurt|stuttgart|düsseldorf|leipzig|remote/i.test(j.location)) continue;
-  if (!scoreJob(PROF, j).keep) { S('arbeitnow').not_relevant++; continue; } // feed text prefilter; re-scored on the full text
+  if (!bestProfile(PROFS, j).rel.keep) { S('arbeitnow').not_relevant++; continue; } // feed text prefilter; re-scored on the full text
   const p = await jobPosting(j.url);
   add('arbeitnow', {
     job_id: `arbeitnow:${j.externalId}`, company: j.company || null, title: j.title, location: j.location || null, country: null,
@@ -223,7 +230,11 @@ if (PERSONIO_BOARDS > 0) {
 const germanPosting = (j) => j.country === 'Germany' || /\b(und|wir|ihre|deine|sie)\b/i.test(j.description || '');
 const rank = (j) => j.relevance_score * 10 + (germanPosting(j) ? 5 : 0) + (j.application_email ? 3 : 0) + (j.contract_type === 'permanent' ? 1 : 0);
 const all = [...results.values()];
-const jobs = all.sort((a, b) => rank(b) - rank(a) || String(b.published_date).localeCompare(String(a.published_date))).slice(0, LIMIT);
+const byRank = (a, b) => rank(b) - rank(a) || String(b.published_date).localeCompare(String(a.published_date));
+// Fair share per profile first (scores of different profiles are not comparable), then free slots by rank.
+const share = Math.ceil(LIMIT / PROFS.length), sorted = all.sort(byRank);
+const picked = PROFS.flatMap((p) => sorted.filter((j) => j.discovery_profile === p.profile).slice(0, share));
+const jobs = [...picked, ...sorted.filter((j) => !picked.includes(j))].slice(0, LIMIT).sort(byRank);
 const summary = {
   total_unique_open: all.length, saved: jobs.length,
   new: jobs.filter((j) => j.status_label === 'NEW').length, existing_unsent: jobs.filter((j) => j.status_label === 'EXISTING_UNSENT').length,
@@ -238,7 +249,7 @@ const summary = {
 for (const j of jobs) for (const k of Object.keys(j)) j[k] ??= null;
 
 mkdirSync(dirname(OUT), { recursive: true, mode: 0o700 });
-writeFileSync(OUT + '.tmp', JSON.stringify({ generated_at: now(), discovery_profile: PROF.profile, untrusted_fields: ['description', 'title', 'company'], summary, sources: stats, duplicates: dupLog, jobs }, null, 2) + '\n', { mode: 0o600 });
+writeFileSync(OUT + '.tmp', JSON.stringify({ generated_at: now(), discovery_profile: PROFS.map((p) => p.profile).join(','), untrusted_fields: ['description', 'title', 'company'], summary, sources: stats, duplicates: dupLog, jobs }, null, 2) + '\n', { mode: 0o600 });
 renameSync(OUT + '.tmp', OUT);
 console.log(JSON.stringify({ summary, sources: stats, duplicates: dupLog }, null, 1));
 for (const j of jobs) console.log(`${j.status_label.padEnd(15)} ${String(j.relevance_score).padStart(3)} ${j.relevance_match.padEnd(8)} ${j.source.padEnd(14)} ${j.company} | ${j.title} | ${j.location} | ${j.published_date} | ${j.application_email || '-'} | ${j.job_url}`);
