@@ -1,87 +1,70 @@
 #!/usr/bin/env node
-// Offline check of the exported n8n workflows against approval contract v2. Patches WF09/WF10 exports into a temp dir,
-// runs their real Code-node source in a VM with fictional data, and verifies:
-// matching rules unchanged (WF09 test oracle + identical queues), the fields the contract needs, and that
-// WF09 -> WF10 review fingerprint -> exported record -> gate recomputation agree. Exports are never modified.
-// Env: WF09_EXPORT, WF10_EXPORT (default ~/Downloads/<name>.json). Skips when an export is missing.
+// Offline checks of Workflows 09-14 built from the repository sources (n8n/workflow-NN: sanitized skeleton + Code nodes).
+// Static safety checks, shared-helper copies, and the in-workflow synthetic self-tests of WF12-WF14 run in a VM.
+// Fictional data only; no n8n, Gmail or Sheets. WF09 -> WF10 -> WF11 -> worker end to end: scripts/wf11.test.mjs.
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir, homedir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { reviewFingerprint, reviewJob, needsAck, approvalFingerprint, APPROVED_VIA } from './approval-contract.mjs';
+import { skeleton, WORKFLOWS } from './n8n-sync.mjs';
+import { approvalFingerprint as nodeApproval } from './approval-contract.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const E09 = process.env.WF09_EXPORT || join(homedir(), 'Downloads/09 - Application Review Queue.json');
-const E10 = process.env.WF10_EXPORT || join(homedir(), 'Downloads/10 - Human Approval System.json');
-if (![E09, E10].every(existsSync)) { console.log('n8n-workflows tests SKIPPED: exports not found'); process.exit(0); }
-const sha = f => createHash('sha256').update(readFileSync(f)).digest('hex');
-const before = [sha(E09), sha(E10)];
-const T = mkdtempSync(join(tmpdir(), 'n8nwf-'));
-try {
-  const patch = (script, src, out) => { const r = spawnSync('node', [join(ROOT, 'scripts', script), src, out], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return JSON.parse(readFileSync(out, 'utf8')); };
-  const w09 = JSON.parse(readFileSync(E09, 'utf8')), p09 = patch('wf09-patch.mjs', E09, join(T, '09.json'));
-  const w10 = JSON.parse(readFileSync(E10, 'utf8')), p10 = patch('wf10-patch.mjs', E10, join(T, '10.json'));
-  const code = (wf, name) => wf.nodes.find(n => n.name === name).parameters.jsCode;
-  const run = (src, $nodes, input = []) => JSON.parse(JSON.stringify(vm.runInNewContext(`(() => {\n${src}\n})()`, {
-    unescape, encodeURIComponent, DateTime: stubDate, $input: { all: () => input.map(json => ({ json })) },
-    $: n => { if (!(n in $nodes)) throw new Error('no output for ' + n); return { first: () => ({ json: $nodes[n] }) }; } })))[0].json;
-  const stubDate = { now: () => { const d = { setZone: () => d, toUTC: () => d, toFormat: () => '20300101100000', toISO: () => '2030-01-01T10:00:00Z' }; return d; } };
+const wf = Object.fromEntries(WORKFLOWS.map(n => [n, skeleton(n)]));
+const code = (n, name) => wf[n].nodes.find(x => x.name === name).parameters.jsCode;
+const cfg = n => Object.fromEntries(wf[n].nodes.find(x => x.name === 'Configuration').parameters.assignments.assignments
+  .map(a => [a.name, a.type === 'boolean' ? a.value === true || a.value === 'true' : a.type === 'number' ? Number(a.value) : a.value]));
+const run = (src, nodes = {}, input = []) => JSON.parse(JSON.stringify(vm.runInNewContext(`(() => {\n${src}\n})()`, { Buffer, unescape, encodeURIComponent,
+  $input: { all: () => input, first: () => input[0] }, $: n => ({ first: () => (nodes[n] || [{ json: { files: [] } }])[0], all: () => nodes[n] || [] }) })));
+const J = o => [{ json: o }];
+const fn = (src, name) => { const i = src.indexOf(`function ${name}(`); assert.ok(i >= 0, name); return src.slice(i, src.indexOf('\n}\n', i) + 2); };
 
-  // WF10 patch: only the intended nodes and wiring changed.
-  const changed = p10.nodes.filter(n => JSON.stringify(n) !== JSON.stringify(w10.nodes.find(o => o.name === n.name))).map(n => n.name).sort();
-  assert.deepEqual(changed, ['Build Sync Plan', 'Guard Resets', 'Re-read Before Write', 'Sticky Note', 'Validate Sync']);
-  assert.equal(p10.connections['Guard Resets'].main[0][0].node, 'Split Rows');
-  const reread = p10.nodes.find(n => n.name === 'Re-read Before Write'), read = w10.nodes.find(n => n.name === 'Read Review Queue');
-  assert.deepEqual(reread.parameters, read.parameters); assert.deepEqual(reread.credentials, read.credentials);
-
-  // WF09 with fictional discovery data (one email-marketing job, description from job-pilot's discovery format).
-  const cfg = w09.nodes.find(n => n.name === 'Configuration').parameters.assignments.assignments;
-  const rules = JSON.parse(cfg.find(a => a.name === 'rules').value);
-  const desc = 'Fiktive Stelle im E-Mail-Marketing. Aufgaben: Newsletter planen, Verteiler pflegen, HTML-Vorlagen anpassen. ' .repeat(3);
-  const disc = { jobs: [{ application_id: 'APP-FIX0000001', job_id: 'arbeitnow:fix-1', company: 'Fiktiv GmbH', title: 'E-Mail-Marketing Manager (m/w/d)', location: 'Köln',
-    job_url: 'https://jobs.example.org/fix-1', application_email: 'jobs@example.org', application_method: 'email', description: desc, description_complete: true, relevance_score: 70 }], duplicates: { confirmed: [], potential: [] } };
-  const r08 = { current: { jobs: [{ application_id: 'APP-FIX0000001', classification: 'NEW', reason: 'new', historical_status: null, warnings: [] }] }, settings: { 'Daily Application Limit': '5' }, history: { applied_dates: {} } };
-  const profile = { id: 'demo-email', status: 'approved', cv_hash_verified: true, simulate: 'none' };
-  const m07 = { ELIGIBLE: [{ application_id: 'APP-FIX0000001', job_id: 'arbeitnow:fix-1', score: 90, category: 'Email Marketing', matchedSkills: ['newsletter'], missingMandatorySkills: [], mainReason: 'fit', potentialDuplicates: [] }], profile, totals: { input: 1 } };
-  const nodes = { Configuration: { rules, started_at: new Date().toISOString() }, 'Parse Discovery JSON': { data: disc }, 'Run Duplicate Check (Workflow 08)': r08, 'Run Matching (Workflow 07)': m07 };
-  nodes['Synthetic Queue Fixtures'] = run(code(w09, 'Synthetic Queue Fixtures'), nodes);
-  nodes['Filter Before Matching'] = run(code(w09, 'Filter Before Matching'), nodes);
-  const orig = run(code(w09, 'Build Review Queues'), nodes), patched = run(code(p09, 'Build Review Queues'), nodes);
-  const ADDED = ['job_id', 'application_email', 'description', 'description_complete'];
-  const strip = b => JSON.stringify(b, (k, v) => (ADDED.includes(k) ? undefined : v));
-  assert.equal(strip(patched), strip(orig), 'matching rules and queues unchanged; only fields added');
-  const oracle = run(code(p09, 'Expected Outcomes (Test Oracle)'), { ...nodes, 'Build Review Queues': patched });
-  assert.equal(oracle.failed.length, 0, JSON.stringify(oracle.failed)); assert.ok(oracle.total > 40);
-  const r0 = orig.queues.READY_FOR_APPROVAL[0], r = patched.queues.READY_FOR_APPROVAL[0];
-  assert.ok(ADDED.every(k => !(k in r0)), 'original WF09 lacks the contract fields');
-  assert.deepEqual(ADDED.map(k => r[k]), ['arbeitnow:fix-1', 'jobs@example.org', desc, true]);
-  const summary = run(code(p09, 'Final Summary'), { ...nodes, 'Build Review Queues': patched, 'Expected Outcomes (Test Oracle)': oracle });
-  assert.equal(summary.profile.id, 'demo-email'); assert.equal(summary.queues.READY_FOR_APPROVAL[0].description, desc);
-
-  // WF10 (patched) consumes the WF09 summary; the fingerprint it writes is what WF11 + the gate recompute.
-  const cv = 'e'.repeat(64);
-  const plan = run(code(p10, 'Build Sync Plan'), { 'Run Review Queue (Workflow 09)': summary, 'Hash CV (SHA-256)': { cvSha256: cv } });
-  const sheetFp = plan.rows[0]['Review Fingerprint'];
-  assert.match(sheetFp, /^fp2-[0-9a-f]{24}$/);
-  const unpatched = run(code(p10, 'Build Sync Plan'), { 'Run Review Queue (Workflow 09)': run(code(w09, 'Final Summary'), { ...nodes, 'Build Review Queues': orig, 'Expected Outcomes (Test Oracle)': oracle }), 'Hash CV (SHA-256)': { cvSha256: cv } });
-  assert.notEqual(unpatched.rows[0]['Review Fingerprint'], sheetFp, 'without the WF09 fields the description is not bound');
-
-  // WF11 simulation: record from the same fresh WF09 job.
-  const j = { ...r, queue: 'READY_FOR_APPROVAL' };
-  const rec = { application_id: j.application_id, job_id: j.job_id, profile_id: summary.profile.id, application_status: 'Approved', duplicate_status: j.duplicate_check,
-    manual_review: needsAck(j), manual_review_ack: null,
-    review: { queue: j.queue, matching_decision: j.matching_decision, match_category: j.match_category, missing_mandatory_qualifications: j.missing_mandatory_qualifications, application_method: j.application_method },
-    approval: { approved: true, approved_via: APPROVED_VIA, approved_at: '2030-01-01T10:00:00Z', cv_sha256: cv, review_fingerprint: sheetFp },
-    job: { company: j.company, title: j.title, location: j.location, job_url: j.job_url, application_email: j.application_email, contact_person: null, salutation: null, reference: null, address_lines: [], description: j.description, description_complete: j.description_complete } };
-  rec.approval.fingerprint = approvalFingerprint(rec);
-  assert.equal(reviewFingerprint(reviewJob(rec), cv, rec.profile_id), sheetFp, 'gate recomputes the sheet fingerprint');
-  assert.equal(rec.manual_review, false);
-  console.log(`n8n-workflows tests ok (WF09 oracle ${oracle.passed}/${oracle.total})`);
-} finally {
-  rmSync(T, { recursive: true, force: true });
-  assert.deepEqual([sha(E09), sha(E10)], before, 'exports unchanged');
+// 1. Static safety: inactive, manual (or sub-workflow) triggers only, no send endpoint, no credential ids or sheet id in git.
+for (const n of WORKFLOWS) {
+  const w = wf[n], raw = readFileSync(new URL(`../n8n/workflow-${n}/workflow.json`, import.meta.url), 'utf8');
+  assert.equal(w.active, false, n);
+  assert.ok(w.nodes.filter(x => /Trigger$/i.test(x.type)).every(x => /manualTrigger|executeWorkflowTrigger/.test(x.type)), `${n}: manual triggers only`);
+  assert.ok(!w.nodes.some(x => /gmail|schedule|cron|webhook/i.test(x.type)), `${n}: no Gmail/schedule/webhook nodes`);
+  assert.ok(!/\/(messages|drafts)\/send|\/send"/.test(raw), `${n}: nothing sends`);
+  assert.ok(!/"credentials":\s*\{[^}]*"id"/.test(raw) && !/1_Ote3ax07/.test(raw), `${n}: sanitized`);
 }
+assert.equal(cfg('12').automatic_sending, false); assert.equal(cfg('13').automatic_sending, false);
+
+// 2. Copies of shared helpers stay identical (n8n Code nodes cannot import).
+const files = WORKFLOWS.flatMap(n => wf[n].nodes.filter(x => x.parameters.jsCode).map(x => [`${n}/${x.name}`, x.parameters.jsCode]));
+for (const name of ['sha256', 'clean', 'reviewFingerprint', 'approvalFingerprint', 'uncovered', 'channelMethod', 'resolveDelivery']) {
+  const copies = files.filter(([, s]) => s.includes(`function ${name}(`));
+  assert.ok(copies.length, name);
+  for (const [where, s] of copies) assert.equal(fn(s, name), fn(copies[0][1], name), `${name} differs in ${where}`);
+}
+const contract = readFileSync(new URL('./approval-contract.mjs', import.meta.url), 'utf8');
+for (const name of ['clean', 'reviewFingerprint', 'approvalFingerprint']) assert.equal(fn(files.find(([, s]) => s.includes(`function ${name}(`))[1], name), fn(contract, name).replace(/^export /, ''), name);
+
+// 3. WF12: fixtures -> Evaluate & Route -> Test Oracle (legacy, EMAIL, PORTAL, combined and separate documents).
+const fx = run(code('12', 'Synthetic Delivery Fixtures'));
+const er = run(code('12', 'Evaluate & Route'), { Configuration: J(cfg('12')), 'Synthetic Delivery Fixtures': fx });
+const o12 = run(code('12', 'Test Oracle'), { 'Evaluate & Route': er })[0].json;
+assert.deepEqual(o12.failed, [], 'WF12 oracle'); assert.ok(o12.total >= 30);
+const syn = id => er[0].json.synthetic_records.find(r => r.application_id === id);
+assert.ok(syn('APP-SYNS02').delivery.documents.message_text, 'legacy portal versions keep their message text');
+
+// 4. WF13: Build Drafts self-tests -> Test Oracle.
+const bd = run(code('13', 'Build Drafts'), { Configuration: J({ ...cfg('13'), mode: 'REAL' }), 'Get Gmail Profile': J({ emailAddress: 'me@fictional.example' }) });
+const o13 = run(code('13', 'Test Oracle'), { 'Build Drafts': bd })[0].json;
+assert.deepEqual(o13.failed, [], 'WF13 oracle'); assert.ok(o13.total >= 24, String(o13.total));
+
+// 5. WF14: self-tests (throws on failure) and approval files over the version's own document set.
+const ep = run(code('14', 'Evaluate & Plan'), { Configuration: J(cfg('14')) });
+assert.equal(run(code('14', 'Test Oracle'), { 'Evaluate & Plan': ep })[0].json.failed.length, 0);
+const [afLib] = code('14', 'Approval File Plan').split('// Approval File Plan (Workflow 14)');
+const plan = vm.runInNewContext(`${afLib}\napprovalPlan`, {});
+const doc = (id, names) => ({ id, ver: 'v1', valid: true, fp: 'dfp1-x', dir: '/d/' + id, existing_approval: null, names,
+  hashes: Object.fromEntries((names || ['cover-letter.pdf', 'cv.pdf', 'email.txt', 'email.html']).map(n => [n, 'h-' + n])) });
+const rows = ['APP-NEW1', 'APP-OLD1'].map(id => ({ 'Application ID': id, 'Review Decision': 'Approve', 'Document Fingerprint': 'dfp1-x', 'Decision Date': '2026-12-18T10:00:00Z' }));
+const w = plan([doc('APP-NEW1', ['cover-letter.pdf', 'cv-and-documents.pdf']), doc('APP-OLD1')], rows, '2026-12-18T11:00:00Z').writes;
+assert.deepEqual(Object.keys(w[0].json.documents_sha256), ['cover-letter.pdf', 'cv-and-documents.pdf'], 'portal/combined: no e-mail files required');
+assert.deepEqual(Object.keys(w[1].json.documents_sha256), ['cover-letter.pdf', 'cv.pdf', 'email.txt', 'email.html'], 'legacy versions unchanged');
+
+// 6. Records exported by WF11 carry fingerprints the Node gate reproduces.
+const lib11 = vm.runInNewContext(code('11', 'Build Export Plan').split('// Build Export Plan (Workflow 11)')[0] + '\napprovalFingerprint', { unescape, encodeURIComponent });
+const rec = JSON.parse(readFileSync(new URL('../examples/applications/approval-vectors.json', import.meta.url), 'utf8')).approval_fingerprint[0].record;
+assert.equal(lib11(rec), nodeApproval(rec));
+console.log(`n8n-workflows tests ok (WF12 ${o12.passed}/${o12.total}, WF13 ${o13.passed}/${o13.total}, WF14 self-tests passed)`);

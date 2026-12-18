@@ -31,6 +31,9 @@ Reports to the user are in English; application documents are in German.
    { "cover_letter": { "body": ["paragraph", "..."] },
      "email": { "subject": "Bewerbung als ...", "body": ["paragraph", "..."] } }
    ```
+   For `delivery_channel: "PORTAL"` write only `cover_letter` (no email: the human uploads on the portal);
+   the letter must not mention an email. `requirements` (verified attachments) are handled by the renderer; never add, edit
+   or approve documents yourself.
 3. Run `node scripts/application-docs.mjs render --id <application_id> --draft <drafts_dir>/<application_id>.json $ARGUMENTS`.
    If `ok` is false, fix every `error` issue in the draft and render again (at most 2 more times). Then report.
 4. Report per job: version directory, status, word counts, any `review` issues, and the path to open:
@@ -54,5 +57,5 @@ Reference quality (style, not content): `local-files/previews/ai-cover-letters/v
 
 - Subject: "Bewerbung als <Stellentitel>" plus reference number if `job.reference` exists.
 - 60–90 words, 2–3 short paragraphs, starts lowercase after the greeting comma ("anbei sende ich Ihnen ...").
-- Says what is attached (Anschreiben, Lebenslauf), adds one point the letter does not make, no sentence copied from the letter.
+- Says what is attached (Anschreiben, Lebenslauf, plus any required supporting documents such as Zeugnisse), adds one point the letter does not make, no sentence copied from the letter.
 - Never name a recipient: the greeting comes from `job.salutation` or "Sehr geehrte Damen und Herren,".

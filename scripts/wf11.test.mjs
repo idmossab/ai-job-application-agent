@@ -1,28 +1,23 @@
 #!/usr/bin/env node
-// Offline end-to-end simulation: corrected WF09 -> corrected WF10 -> built WF11 -> Claude Worker with a mocked CLI.
-// Runs the real Code-node source of all three workflows in a VM; Sheets, n8n file nodes and the CLI are simulated.
-// Fictional data only, temp dirs only. Env: WF09_EXPORT, WF10_EXPORT (default ~/Downloads/<name>.json); skips without.
+// Offline end-to-end simulation: WF09 -> WF10 -> WF11 -> Claude Worker (mocked CLI) -> WF12 routing, built from the repository
+// sources (n8n/workflow-NN, = live workflows). Runs the real Code-node source in a VM; Sheets, n8n file nodes and the CLI are
+// simulated. Covers EMAIL, PORTAL and a reviewer-selected channel with verified attachment requirements. Fictional data only.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, chmodSync } from 'node:fs';
-import { tmpdir, homedir } from 'node:os';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, chmodSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { renderPdf } from './cover-letter.mjs';
 import { once, CFG } from './claude-worker.mjs';
+import { skeleton } from './n8n-sync.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const E09 = process.env.WF09_EXPORT || join(homedir(), 'Downloads/09 - Application Review Queue.json');
-const E10 = process.env.WF10_EXPORT || join(homedir(), 'Downloads/10 - Human Approval System.json');
-if (![E09, E10].every(existsSync)) { console.log('wf11 tests SKIPPED: exports not found'); process.exit(0); }
 const sha = b => createHash('sha256').update(b).digest('hex');
 const T = mkdtempSync(join(tmpdir(), 'wf11-')), F = join(T, 'fx'), LF = join(F, 'lf'), EX = join(ROOT, 'examples/applications');
-const cli = (script, ...a) => { const r = spawnSync('node', [join(ROOT, 'scripts', script), ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
 try {
-  cli('wf09-patch.mjs', E09, join(T, '09.json')); cli('wf10-patch.mjs', E10, join(T, '10.json')); cli('wf11-build.mjs', join(T, '10.json'), join(T, '11.json'));
-  const [w09, w10, w11] = ['09', '10', '11'].map(n => JSON.parse(readFileSync(join(T, `${n}.json`), 'utf8')));
+  const [w09, w10, w11, w12] = ['09', '10', '11', '12'].map(skeleton);
   const code = (wf, name) => wf.nodes.find(n => n.name === name).parameters.jsCode;
 
   // Static checks of the built workflow.
@@ -60,14 +55,22 @@ try {
   const wf09 = specs => {
     const ids = Object.keys(specs), m07 = { ELIGIBLE: [], MANUAL_REVIEW: [], REJECT: [], DUPLICATE: [], ANALYSIS_ERROR: [], profile: profileOut, totals: { input: 0 } };
     const jobs = ids.map((id, i) => ({ application_id: id, job_id: `fixture:${id}`, company: `Fiktiv ${i} GmbH`, title: 'E-Mail-Marketing Manager (m/w/d)', location: 'Köln',
-      job_url: `https://jobs.example.org/${id}`, application_email: 'jobs@example.org', application_method: 'email', relevance_score: 70, description_complete: true,
+      job_url: `https://jobs.example.org/${id}`, application_email: specs[id].route === 'PORTAL' ? null : 'jobs@example.org', application_method: specs[id].route === 'PORTAL' ? 'external: https://jobs.example.org/apply' : 'email', relevance_score: 70, description_complete: true,
       description: specs[id].desc || 'Fiktive Stelle im E-Mail-Marketing. Aufgaben: Newsletter planen, Verteiler pflegen und HTML-Vorlagen anpassen. '.repeat(3) }));
     const r08 = { current: { jobs: ids.map(id => ({ application_id: id, classification: specs[id].cls || 'NEW', reason: 'fixture', matched_historical_id: null, historical_status: null, warnings: [] })) },
       settings: { 'Daily Application Limit': '50' }, history: { applied_dates: {} } };
     for (const id of ids) if (['NEW', 'EXISTING_UNSENT'].includes(specs[id].cls || 'NEW')) { m07.totals.input++;
       m07[specs[id].dec || 'ELIGIBLE'].push({ application_id: id, job_id: `fixture:${id}`, score: specs[id].dec ? 80 : 90, category: 'Email Marketing', matchedSkills: ['newsletter'],
         missingMandatorySkills: specs[id].missing || [], mainReason: 'fixture', potentialDuplicates: [] }); }
+    // Employer verification (fictional): every job verified; default route EMAIL, else PORTAL or BOTH, with attachment facts.
+    const records = jobs.map(j => { const route = specs[j.application_id].route || 'EMAIL', mail = route !== 'PORTAL';
+      return { application_id: j.application_id, job_id: j.job_id, company: j.company, title: j.title, status: 'VERIFIED', verified_at: new Date(clock).toISOString(),
+        vacancy: { url: j.job_url, match: { level: 'VERIFIED' } }, route, conflicts: [], email_refused: false, channel_guard: {},
+        application_emails: mail ? [{ address: 'jobs@example.org', type: 'APPLICATION', domain_matches_employer: true }] : [],
+        portals: route === 'EMAIL' ? [] : [{ url: 'https://jobs.example.org/apply', kind: 'ats' }], preferred_channel: mail ? 'EMAIL' : 'PORTAL',
+        attachments: specs[j.application_id].att || { documents: ['cover_letter', 'cv'], grouping: [] } }; });
     const n = { Configuration: J({ rules, started_at: new Date().toISOString() }), 'Parse Discovery JSON': J({ data: { jobs, duplicates: { confirmed: [], potential: [] } } }),
+      'Parse Employer Verification': J({ data: { records } }),
       'Run Duplicate Check (Workflow 08)': J(r08), 'Run Matching (Workflow 07)': J(m07) };
     n['Synthetic Queue Fixtures'] = run(code(w09, 'Synthetic Queue Fixtures'), n);
     n['Filter Before Matching'] = run(code(w09, 'Filter Before Matching'), n);
@@ -78,7 +81,7 @@ try {
   };
 
   // Review Queue sheet + WF10 run (Guard Resets against the sheet as it is at the re-read).
-  const COLS = ['Application ID', 'Human Decision', 'User Notes', 'Decision Date', 'Preparation Status', 'Review Fingerprint'];
+  const COLS = ['Application ID', 'Human Decision', 'User Notes', 'Decision Date', 'Preparation Status', 'Review Fingerprint', 'Selected Channel'];
   const sheet = [], rows = () => sheet.map(json => ({ json: { ...json } }));
   const upsert = rs => { for (const r of rs) { const s = sheet.find(x => x['Application ID'] === r['Application ID']); s ? Object.assign(s, r) : sheet.push({ ...Object.fromEntries(COLS.map(c => [c, ''])), ...r }); } };
   const row = id => sheet.find(r => r['Application ID'] === id);
@@ -221,6 +224,49 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   assert.deepEqual(results['APP-N00001'], ['documents_ready']);
   for (const id of ['APP-B00001', 'APP-B00002', 'APP-B00003', 'APP-B00004', 'APP-B00005', 'APP-B00007', 'APP-B00008']) assert.equal(last(id), 'documents_ready', id);
   assert.ok(!results['APP-K00001'] && !results['APP-B00006']);
+
+  // Delivery channels end to end. EMAIL: verified address, documents with e-mail text. PORTAL: verified portal that wants CV and
+  // certificates in one PDF (certificates human-approved). BOTH: the reviewer must select; PORTAL is selected although a verified
+  // address exists, so no e-mail is ever prepared for it.
+  const cert = (await renderPdf('<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"></head><body><p>Zeugnis (fiktiv)</p></body></html>')).pdf;
+  mkdirSync(join(LF, 'documents'), { recursive: true }); writeFileSync(join(LF, 'documents/zeugnisse.pdf'), cert);
+  writeFileSync(join(LF, 'documents/approved.json'), JSON.stringify({ schema: 'approved-documents/v1', documents: { certificates: { file: 'zeugnisse.pdf', sha256: sha(cert), status: 'approved' } } }));
+  Object.assign(specs, { 'APP-CHE0001': {}, 'APP-CHP0001': { route: 'PORTAL', att: { documents: ['cover_letter', 'cv', 'certificates'], grouping: [{ rule: 'combined_supporting_pdf' }] } },
+    'APP-CHB0001': { route: 'BOTH' } });
+  summary = wf09(specs);
+  wf10(summary);
+  for (const id of ['APP-CHE0001', 'APP-CHP0001', 'APP-CHB0001']) human(id, 'Approve');
+  wf10(summary);
+  assert.match(row('APP-CHB0001')['Preparation Status'], /choose EMAIL or PORTAL in Selected Channel/, 'BOTH needs a human channel choice');
+  assert.match(row('APP-CHP0001')['Attachment Requirements'], /certificates, cover_letter, cv \| combined_supporting_pdf/);
+  row('APP-CHB0001')['Selected Channel'] = 'PORTAL';
+  wf10(summary);
+  s = wf11(summary);
+  const exp = Object.fromEntries(s.batches.flatMap(b => b.application_ids).map(id => [id, true]));
+  assert.ok(exp['APP-CHE0001'] && exp['APP-CHP0001'] && exp['APP-CHB0001'], JSON.stringify(s.rejected_approvals));
+  await drain();
+  const metaOf = id => JSON.parse(readFileSync(join(F, 'out', id, 'v1/metadata.json'), 'utf8'));
+  assert.deepEqual([metaOf('APP-CHE0001').delivery_channel, metaOf('APP-CHE0001').attachments], ['EMAIL', ['cover-letter.pdf', 'cv.pdf']]);
+  assert.deepEqual([metaOf('APP-CHP0001').delivery_channel, metaOf('APP-CHP0001').attachments], ['PORTAL', ['cover-letter.pdf', 'cv-and-documents.pdf']]);
+  assert.deepEqual([metaOf('APP-CHB0001').delivery_channel, metaOf('APP-CHB0001').email_subject], ['PORTAL', null], 'selected PORTAL wins over the verified address');
+  for (const id of ['APP-CHP0001', 'APP-CHB0001']) assert.ok(!existsSync(join(F, 'out', id, 'v1/email.txt')), `${id}: no e-mail files`);
+
+  // WF12 routes the generated documents from the real worker output (files loaded as its Load nodes would).
+  const loadDir = dir => (existsSync(dir) ? readdirSync(dir, { recursive: true }) : []).map(p => join(dir, p)).filter(p => !statSync(p).isDirectory()).map(p => {
+    const b = readFileSync(p), f = { dir: dirname(p), name: p.split('/').pop(), bytes: b.length, sha256: sha(b) };
+    if (/\.json$/.test(p)) f.json = JSON.parse(b.toString('utf8')); else if (/\.(txt|html)$/.test(p)) f.text = b.toString('utf8'); else f.b64 = b.toString('base64');
+    return f; });
+  const cfg12 = Object.fromEntries(w12.nodes.find(n => n.name === 'Configuration').parameters.assignments.assignments.map(a => [a.name, a.value]));
+  const n12 = { Configuration: J({ ...cfg12, gmail_enabled: false, automatic_sending: false, applications_dir: join(F, 'out'), max_applications: 10 }),
+    'Synthetic Delivery Fixtures': run(code(w12, 'Synthetic Delivery Fixtures'), {}),
+    'Load Worker Files': J({ files: loadDir(join(W, 'completed')) }), 'Load Application Files': J({ files: loadDir(join(F, 'out')) }),
+    'Load CV Files': J({ files: loadDir(join(LF, 'cvs')).map(f => ({ ...f, name: f.name })) }), 'Load Revocations': J({ files: [] }), 'Load Delivery Ledger': J({ files: [] }),
+    'Read Review Queue': rows(), 'Read Applications': [], 'Read Blocklist': [], 'Read Document Review': [] };
+  const routed = Object.fromEntries(run(code(w12, 'Evaluate & Route'), n12)[0].json.records.map(x => [x.application_id, x]));
+  assert.equal(routed['APP-CHE0001'].route, 'EMAIL_APPLICATION', JSON.stringify(routed['APP-CHE0001'].reasons));
+  assert.equal(routed['APP-CHP0001'].route, 'PORTAL_APPLICATION', JSON.stringify(routed['APP-CHP0001'].reasons));
+  assert.equal(routed['APP-CHB0001'].route, 'PORTAL_APPLICATION', JSON.stringify(routed['APP-CHB0001'].reasons));
+  assert.deepEqual(routed['APP-CHP0001'].warnings.filter(w => /add them manually/.test(w)), [], 'certificates delivered in the combined PDF');
 
   // Changed CV: exported approval revoked by WF11, rejected by the worker; an unverified profile stops WF11.
   human('APP-Z00001', 'Approve'); wf10(summary);

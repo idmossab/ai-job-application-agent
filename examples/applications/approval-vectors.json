@@ -112,5 +112,108 @@
       },
       "expected": "c4ede91b9cbeb223afd436add015ef9775c13ee04388a8295b730652e60fb506"
     }
+  ],
+  "delivery_channel": [
+    {
+      "name": "selected-email",
+      "job": {
+        "application_method": "E-Mail to the verified employer address (verification 0123456789ab) | attachments: cover_letter, cv | rules: none",
+        "application_email": "bewerbung@example.org",
+        "job_url": "https://jobs.example.org/x"
+      },
+      "expected": "EMAIL"
+    },
+    {
+      "name": "selected-portal",
+      "job": {
+        "application_method": "Employer portal (verification 0123456789ab) | attachments: certificates, cover_letter, cv | rules: combined_supporting_pdf",
+        "application_email": null,
+        "job_url": "https://jobs.example.org/x"
+      },
+      "expected": "PORTAL"
+    },
+    {
+      "name": "address-alone-is-not-email",
+      "job": {
+        "application_method": "email",
+        "application_email": "bewerbung@example.org",
+        "job_url": "https://jobs.example.org/x"
+      },
+      "expected": null
+    },
+    {
+      "name": "email-selected-without-address",
+      "job": {
+        "application_method": "E-Mail to the verified employer address (verification 0123456789ab) | attachments: cover_letter, cv | rules: none",
+        "application_email": null,
+        "job_url": "https://jobs.example.org/x"
+      },
+      "expected": null
+    },
+    {
+      "name": "portal-selected-but-address-kept",
+      "job": {
+        "application_method": "Employer portal (verification 0123456789ab) | attachments: certificates, cover_letter, cv | rules: combined_supporting_pdf",
+        "application_email": "bewerbung@example.org",
+        "job_url": "https://jobs.example.org/x"
+      },
+      "expected": null
+    },
+    {
+      "name": "selection-pending",
+      "job": {
+        "application_method": "Channel selection required (verification 0123456789ab) | attachments: none stated | rules: none",
+        "application_email": null,
+        "job_url": "https://jobs.example.org/x"
+      },
+      "expected": null
+    },
+    {
+      "name": "legacy-posting-route",
+      "job": {
+        "application_method": "arbeitsagentur.de (Bewerben on the posting)",
+        "application_email": null,
+        "job_url": "https://jobs.example.org/x"
+      },
+      "expected": "PORTAL"
+    },
+    {
+      "name": "legacy-posting-says-email",
+      "job": {
+        "application_method": "Bewerbung per E-Mail",
+        "application_email": null,
+        "job_url": "https://jobs.example.org/x"
+      },
+      "expected": null
+    }
+  ],
+  "approved_requirements": [
+    {
+      "method": "E-Mail to the verified employer address (verification 0123456789ab) | attachments: cover_letter, cv | rules: none",
+      "expected": {
+        "documents": [
+          "cover_letter",
+          "cv"
+        ],
+        "rules": []
+      }
+    },
+    {
+      "method": "Employer portal (verification 0123456789ab) | attachments: certificates, cover_letter, cv | rules: combined_supporting_pdf",
+      "expected": {
+        "documents": [
+          "certificates",
+          "cover_letter",
+          "cv"
+        ],
+        "rules": [
+          "combined_supporting_pdf"
+        ]
+      }
+    },
+    {
+      "method": "arbeitsagentur.de (Bewerben on the posting)",
+      "expected": null
+    }
   ]
 }

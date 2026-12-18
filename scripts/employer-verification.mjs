@@ -20,7 +20,7 @@ const { isJobPosting, flattenJsonLd } = await import(join(CO, 'providers/_json-l
 export const RULES = JSON.parse(readFileSync(join(ROOT, 'config/verification/rules.json'), 'utf8'));
 const rx = (s, f = 'i') => new RegExp(s, f);
 const R = {
-  career: rx(RULES.crawl.career_link), list: rx(RULES.crawl.job_list_link), instr: rx(RULES.crawl.instruction_link), agg: rx(RULES.crawl.aggregator_hosts), ats: rx(RULES.crawl.ats_hosts),
+  career: rx(RULES.crawl.career_link), recruitHost: rx(RULES.crawl.recruitment_host), list: rx(RULES.crawl.job_list_link), instr: rx(RULES.crawl.instruction_link), agg: rx(RULES.crawl.aggregator_hosts), ats: rx(RULES.crawl.ats_hosts),
   legal: rx(RULES.match.legal_forms, 'gi'),
   refused: rx(RULES.email.refused), privacy: rx(RULES.email.privacy), enquiry: rx(RULES.email.enquiry), phrase: rx(RULES.email.application_phrase),
   noun: rx(RULES.email.application_noun), send: rx(RULES.email.send_verb), at: rx(RULES.email.obfuscated_at, 'gi'), dot: rx(RULES.email.obfuscated_dot, 'gi'),
@@ -131,12 +131,19 @@ export function extractAttachments(text) {
 // A written refusal of email applications counts even when the sentence names no address.
 export const refusalText = (text) => sentences(text).filter((s) => R.refused.test(s) && R.noun.test(s)).slice(0, 3).map((s) => cap(s));
 export function classifyRoute(emails, portals, refusals = []) {
-  const email = emails.some((e) => e.type === 'APPLICATION');
-  const portal = portals.length > 0;
+  const apps = [...new Set(emails.filter((e) => e.type === 'APPLICATION').map((e) => e.address))];
+  const email = apps.length > 0, portal = portals.length > 0;
   const route = email && portal ? 'BOTH' : email ? 'EMAIL' : portal ? 'PORTAL' : 'UNKNOWN';
+  const refused = refusals.length > 0 || emails.some((e) => e.type === 'REFUSED');
+  // Any refusal or contradiction blocks automatic email selection; a human resolves it (queue 'review').
+  const conflicts = [];
+  if (email && refused) conflicts.push('email applications both offered and refused');
+  if (apps.length > 1) conflicts.push(`several application addresses: ${apps.join(', ')}`);
   // Email-first: when both routes are explicitly offered, email is preferred (a human still approves before anything is sent).
-  return { route, preferred_channel: email ? 'EMAIL' : portal ? 'PORTAL' : null, queue: email ? 'email' : portal ? 'portal' : 'unverified',
-    email_refused: refusals.length > 0 || emails.some((e) => e.type === 'REFUSED'), email_refused_text: refusals };
+  const emailOk = email && !conflicts.length;
+  return { route, preferred_channel: emailOk ? 'EMAIL' : portal && !conflicts.length ? 'PORTAL' : null,
+    queue: conflicts.length ? 'review' : emailOk ? 'email' : portal ? 'portal' : 'unverified',
+    conflicts, email_refused: refused, email_refused_text: refusals };
 }
 
 // --- vacancy matching (pure) ---
@@ -148,7 +155,7 @@ export function pageTitles(html) {
   const h1 = String(html).match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
   if (h1) t.push(htmlToText(h1[1], { cap: 300 }));
   const og = String(html).match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i);
-  if (og) t.push(og[1]);
+  if (og) t.push(htmlToText(og[1], { cap: 300 }));
   const title = String(html).match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   if (title) t.push(...htmlToText(title[1], { cap: 300 }).split(/\s[|–—-]\s/));
   return t.map((x) => cap(x, 200)).filter(Boolean);
@@ -195,8 +202,14 @@ export function seedLinks(job, history = null, extra = []) {
 }
 export function pageLinks(html, base) {
   const out = [];
+  let prevEnd = 0;
   for (const m of String(html).matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
-    try { const u = new URL(m[1].replace(/&amp;/g, '&'), base); u.hash = ''; if (/^https?:$/.test(u.protocol)) out.push({ url: u.href, text: cap(htmlToText(m[2], { cap: 200 }), 120) }); } catch {}
+    let text = cap(htmlToText(m[2], { cap: 200 }), 120);
+    // Card layouts put an empty "stretched" link after the title: use the card's text parts since the previous link.
+    if (!text) text = cap(String(html).slice(Math.max(prevEnd, m.index - 4000), m.index).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+      .split(/<[^>]+>/).map((x) => htmlToText(x, { cap: 200 }).trim()).filter((x) => x.length >= 3 && x.length <= 150).join(' | '), 600);
+    prevEnd = m.index + m[0].length;
+    try { const u = new URL(m[1].replace(/&amp;/g, '&'), base); u.hash = ''; if (/^https?:$/.test(u.protocol)) out.push({ url: u.href, text }); } catch {}
   }
   // Job lists rendered from embedded JSON (Next.js/Nuxt data): pair each public URL field with the nearest "title" before it.
   const raw = String(html).replace(/\\u0026/g, '&').replace(/\\\//g, '/').replace(/\\"/g, '"');
@@ -210,7 +223,7 @@ export function pageLinks(html, base) {
 }
 
 // --- live verification of one job (I/O injected: fetchPage(url) -> {ok, html, status, reason}) ---
-export async function verifyJob(job, { fetchPage, confirm = null, history = null, extraLinks = [], now = () => new Date().toISOString() }) {
+export async function verifyJob(job, { fetchPage, confirm = null, sitemap = null, render = null, history = null, extraLinks = [], now = () => new Date().toISOString() }) {
   const C = RULES.crawl;
   const rec = {
     application_id: job.application_id, job_id: job.job_id, company: job.company, title: job.title, location: job.location,
@@ -221,7 +234,22 @@ export async function verifyJob(job, { fetchPage, confirm = null, history = null
   // The aggregator posting is employer-published text: keep its own statements about email applications as evidence.
   rec.posting_email_refused_text = refusalText(job.description);
   const sites = new Set();
-  const allowed = (u) => sites.has(site(u)) || isAts(u);
+  // Independent recruitment domains (company-jobs.de, bewerbung.company-gruppe.com): host names the company and recruiting.
+  const ctoks = companyTokens(job.company);
+  const recruitDomain = (u) => R.recruitHost.test(host(u)) && ctoks.some((w) => host(u).includes(w));
+  const allowed = (u) => { if (sites.has(site(u)) || isAts(u)) return true; if (recruitDomain(u)) { sites.add(site(u)); return true; } return false; };
+  const log = (url, r, mode) => rec.fetch_log.push({ url, status: r.status ?? null, ok: !!r.ok, reason: r.reason ?? null, mode, at: now() });
+  const scoreLink = (url, text, source) => {
+    const path = new URL(url).pathname;
+    const t = linkScore(url, text);
+    if (t >= 0.5) push(url, source, 3 + t);
+    else if (R.list.test(text) || R.list.test(path)) push(url, source, 2);
+    else if (R.career.test(text) || R.career.test(path)) push(url, source, 1);
+  };
+  const mapped = new Set();
+  let renders = 0;
+  const linkScore = (url, text) => Math.max(...String(text).split(' | ').map((t) => dice(job.title, t)), dice(job.title, new URL(url).pathname.split('/').filter(Boolean).pop() || ''));
+  const titleLinks = (html, base) => pageLinks(html, base).some((l) => linkScore(l.url, l.text) >= 0.5);
   const queue = [], seen = new Set(), blockedHosts = new Set();
   const push = (url, source, prio) => { if (!seen.has(url) && allowed(url)) { seen.add(url); queue.push({ url, source, prio }); } };
   let fetched = 0;
@@ -230,24 +258,34 @@ export async function verifyJob(job, { fetchPage, confirm = null, history = null
     for (const s of seeds) sites.add(site(s.url));
     for (const s of seeds) { push(s.url, s.source, 2); push(new URL(s.url).origin + '/', s.source, 0); }
     let best = null;
+    // Public sitemaps of every seed origin: vacancy URLs whose slug matches the title jump the queue.
+    for (const o of new Set(seeds.map((x) => new URL(x.url).origin))) {
+      if (!sitemap || mapped.has(o)) continue;
+      mapped.add(o);
+      const sm = await sitemap(o).catch((e) => ({ urls: [], log: [{ url: o, ok: false, reason: cap(e?.message || e, 120) }] }));
+      for (const l of sm.log || []) log(l.url, l, 'sitemap');
+      for (const u of (sm.urls || []).slice(0, RULES.crawl.max_sitemap_urls)) scoreLink(u, '', 'sitemap');
+    }
     for (let n = 0; queue.length && n < C.max_pages_per_job; ) {
       queue.sort((x, y) => y.prio - x.prio);
       const { url, source } = queue.shift();
       if (blockedHosts.has(host(url))) continue;
-      const r = await fetchPage(url); n++; fetched++;
-      rec.fetch_log.push({ url, status: r.status ?? null, ok: !!r.ok, reason: r.reason ?? null, at: now() });
-      if (!r.ok) { if ([401, 403, 429].includes(r.status) || /^robots_/.test(r.reason || '')) blockedHosts.add(host(url)); continue; }
+      let r = await fetchPage(url); n++; fetched++;
+      log(url, r, 'http');
+      if (!r.ok) { if ([401, 403, 429].includes(r.status) || /^robots_|anti_bot/.test(r.reason || '')) blockedHosts.add(host(url)); continue; }
+      // JavaScript-rendered content, rendered once headless under the same robots and pacing rules:
+      // (a) almost no server text, or (b) a career/job-list page whose server HTML holds no title-matching link.
+      const jsList = () => (R.list.test(url) || R.career.test(url) || R.list.test(pageTitles(r.html).join(' '))) && !titleLinks(r.html, r.url || url);
+      if (render && renders < C.max_renders_per_job && /<script\b/i.test(r.html) && (pageText(r.html).length < C.render_min_text || jsList())) {
+        const rr = await render(r.url || url); n++; fetched++; renders++;
+        log(url, rr, 'browser');
+        if (rr.ok) r = rr; else if (/anti_bot|robots_/.test(rr.reason || '')) { blockedHosts.add(host(url)); continue; }
+      }
       const text = pageText(r.html);
       const m = matchVacancy(job, r.html, r.url || url, text);
       if (m.level && (!best || rank(m) > rank(best.m))) best = { url: r.url || url, html: r.html, text, m, source, sha256: sha(r.html) };
       if (best?.m.level === 'VERIFIED') break;
-      for (const l of pageLinks(r.html, r.url || url)) {
-        const path = new URL(l.url).pathname;
-        const t = Math.max(dice(job.title, l.text), dice(job.title, path.split('/').filter(Boolean).pop() || ''));
-        if (t >= 0.5) push(l.url, source, 3 + t);
-        else if (R.list.test(l.text) || R.list.test(path)) push(l.url, source, 2);
-        else if (R.career.test(l.text) || R.career.test(path)) push(l.url, source, 1);
-      }
+      for (const l of pageLinks(r.html, r.url || url)) scoreLink(l.url, l.text, source);
     }
     return best;
   }
@@ -273,7 +311,7 @@ export async function verifyJob(job, { fetchPage, confirm = null, history = null
   const instr = pageLinks(best.html, best.url).filter((l) => R.instr.test(l.text) && sites.has(site(l.url)) && l.url !== best.url).slice(0, C.max_instruction_pages);
   for (const l of instr) {
     const r = await fetchPage(l.url);
-    rec.fetch_log.push({ url: l.url, status: r.status ?? null, ok: !!r.ok, reason: r.reason ?? null, at: now() });
+    log(l.url, r, 'http');
     if (!r.ok) continue;
     const t = pageText(r.html);
     rec.instruction_pages.push({ url: l.url, page_sha256: sha(r.html) });
@@ -284,9 +322,8 @@ export async function verifyJob(job, { fetchPage, confirm = null, history = null
   for (const e of rec.application_emails) e.domain_matches_employer = sites.has(site(`https://${e.address.split('@')[1]}`));
   rec.portals = portals;
   rec.attachments = extractAttachments(best.text);
-  Object.assign(rec, classifyRoute(emails, portals, refusalText(best.text)));
-  if (rec.status === 'PROBABLE') { rec.queue = 'unverified'; rec.notes.push('probable match only: route not usable until a human confirms the vacancy'); }
-  if (rec.email_refused && rec.application_emails.length) rec.notes.push('page both refuses and offers email applications: human review');
+  Object.assign(rec, classifyRoute(emails, portals, [...refusalText(best.text), ...rec.posting_email_refused_text]));
+  if (rec.status === 'PROBABLE') { rec.queue = 'unverified'; rec.preferred_channel = null; rec.notes.push('probable match only: route not usable until a human confirms the vacancy'); }
   return rec;
 }
 const rank = (m) => (m.level === 'VERIFIED' ? 2 : 1) + m.title_score + m.description;
@@ -313,26 +350,38 @@ export function summarize(records) {
   for (const s of Object.values(by)) s.email_rate = s.jobs ? +((s.email + s.both) / s.jobs).toFixed(3) : 0;
   const q = (name) => records.filter((r) => r.status === 'VERIFIED' && r.queue === name && !r.channel_guard?.already_applied)
     .sort((a, b) => (b.relevance_score ?? 0) - (a.relevance_score ?? 0)).map((r) => r.application_id);
-  return { per_source: by, email_queue: q('email'), portal_queue: q('portal'),
+  return { per_source: by, email_queue: q('email'), portal_queue: q('portal'), review_queue: q('review'),
     unverified: records.filter((r) => r.status !== 'VERIFIED' || r.queue === 'unverified').map((r) => r.application_id) };
 }
 
 // --- live I/O (career-ops transport: IP guard, body cap; robots.txt fail-closed; per-host pacing) ---
+// Anti-bot / CAPTCHA interstitials: never solved or bypassed; the host is treated as access-restricted.
+export const ANTI_BOT = /captcha|cf-challenge|challenge-platform|are you (a )?(human|robot)|verify you are human|access denied|zugriff verweigert|bot protection|ddos-guard|perimeterx|datadome/i;
+export const sitemapLocs = (xml) => [...String(xml).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1].replace(/&amp;/g, '&'));
+
 async function liveDeps() {
   const { makeHttpCtx, sleep } = await import(join(CO, 'providers/_http.mjs'));
   const { robotsAllows } = await import(join(CO, 'robots-check.mjs'));
+  const { DEFAULT_USER_AGENT } = await import(join(CO, 'user-agent.mjs'));
   const ctx = makeHttpCtx();
   const last = new Map();
-  async function fetchPage(url, hops = 0) {
-    const h = new URL(url).host;
+  // Every request (pages, sitemaps, browser renders, ATS board APIs): robots.txt first (fail-closed), then per-host pacing.
+  async function gate(url) {
     const rob = await robotsAllows(url);
-    if (!rob.allowed) return { ok: false, reason: rob.code };
+    if (!rob.allowed) return rob.code;
+    const h = new URL(url).host;
     const gap = Math.max(RULES.crawl.min_delay_ms, Math.min(rob.crawlDelay || 0, RULES.crawl.max_crawl_delay_s) * 1000);
     const wait = (last.get(h) || 0) + gap - Date.now();
     if (wait > 0) await sleep(wait, ctx);
     last.set(h, Date.now());
+    return null;
+  }
+  async function fetchPage(url, hops = 0) {
+    const denied = await gate(url);
+    if (denied) return { ok: false, reason: denied };
     try {
       const html = await ctx.fetchText(url, { redirect: 'manual', timeoutMs: RULES.crawl.timeout_ms, maxBytes: RULES.crawl.max_bytes });
+      if (ANTI_BOT.test(html.slice(0, 20000)) && pageText(html).length < 1500) return { ok: false, status: 200, reason: 'anti_bot' };
       return { ok: true, status: 200, html, url };
     } catch (e) {
       if (e?.location && e.status >= 300 && e.status < 400 && hops < 3) {
@@ -340,40 +389,92 @@ async function liveDeps() {
         if (isAggregator(next)) return { ok: false, status: e.status, reason: 'redirect_to_aggregator' };
         return fetchPage(next, hops + 1);
       }
-      return { ok: false, status: e?.status ?? null, reason: cap(e?.message || e, 120) };
+      return { ok: false, status: e?.status ?? null, reason: /challenge|cloudflare/i.test(e?.message) ? 'anti_bot' : cap(e?.message || e, 120) };
     }
   }
-  const { confirmAtEmployer } = await import(join(CO, 'confirm-at-employer.mjs'));
+  async function sitemap(origin) {
+    const log = [], urls = [];
+    let robots = '';
+    try { robots = await ctx.fetchText(`${origin}/robots.txt`, { redirect: 'manual', timeoutMs: 10_000, maxBytes: 500_000 }); } catch {}
+    const queue = [...robots.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]);
+    if (!queue.length) queue.push(`${origin}/sitemap.xml`);
+    for (let i = 0; queue.length && i < RULES.crawl.max_sitemaps; i++) {
+      const u = queue.shift();
+      const r = await fetchPage(u);
+      log.push({ url: u, ok: r.ok, status: r.status, reason: r.reason });
+      if (!r.ok) continue;
+      const locs = sitemapLocs(r.html);
+      if (/<sitemapindex/i.test(r.html)) queue.push(...locs.sort((x, y) => R.career.test(y) - R.career.test(x))); // career-looking child sitemaps first
+      else urls.push(...locs);
+    }
+    return { urls, log };
+  }
+  let browser = null;
+  async function render(url) {
+    const denied = await gate(url);
+    if (denied) return { ok: false, reason: denied };
+    try {
+      if (!browser) {
+        const { chromium } = await import(join(CO, 'node_modules/playwright/index.mjs'));
+        const { browserLaunchOptions } = await import(join(CO, 'lib/browser-launch.mjs'));
+        browser = await chromium.launch(browserLaunchOptions({ headless: true }));
+      }
+      const context = await browser.newContext({ userAgent: DEFAULT_USER_AGENT, serviceWorkers: 'block' }); // honest UA, no stealth
+      const page = await context.newPage();
+      // shortcut: blocks private/loopback literal hosts and heavy resource types only; third-party script hosts are not robots-checked.
+      await page.route('**/*', (rt) => {
+        const u = new URL(rt.request().url());
+        if (!/^https?:$/.test(u.protocol) || /^(localhost|127\.|10\.|192\.168\.|169\.254\.|\[)/.test(u.hostname) || ['image', 'media', 'font'].includes(rt.request().resourceType())) return rt.abort();
+        return rt.continue();
+      });
+      const res = await page.goto(url, { waitUntil: 'networkidle', timeout: 30_000 }).catch(() => null);
+      const html = await page.content();
+      const finalUrl = page.url();
+      await context.close();
+      if (!res) return { ok: false, reason: 'render_timeout' };
+      if (res.status() >= 400) return { ok: false, status: res.status(), reason: `render_http_${res.status()}` };
+      if (ANTI_BOT.test(html.slice(0, 20000)) && pageText(html).length < 1500) return { ok: false, status: res.status(), reason: 'anti_bot' };
+      return { ok: true, status: res.status(), html, url: finalUrl };
+    } catch (e) { return { ok: false, reason: cap(`render_error: ${e?.message || e}`, 120) }; }
+  }
+  const close = () => browser?.close();
+  const { confirmAtEmployer, makeBoardLister } = await import(join(CO, 'confirm-at-employer.mjs'));
+  // The ATS probe goes through the same gate: robots.txt and per-host pacing on every board API request.
+  const guarded = (fn) => async (url, opts) => { const d = await gate(url); if (d) throw Object.assign(new Error(`blocked: ${d}`), { status: 0 }); return fn(url, opts); };
+  const atsCtx = { ...ctx, fetchJson: guarded(ctx.fetchJson), fetchText: guarded(ctx.fetchText), fetchResponse: guarded(ctx.fetchResponse) };
+  const listBoard = makeBoardLister(atsCtx);
   // No posting URL: career-ops does not list the BA as an aggregator, so passing it would end the search at step 1.
-  const confirm = (job) => confirmAtEmployer({ url: '', company: job.company, title: job.title });
-  return { fetchPage, confirm };
+  const confirm = (job) => confirmAtEmployer({ url: '', company: job.company, title: job.title }, { listBoard });
+  return { fetchPage, confirm, sitemap, render, close };
 }
 
 async function main(argv) {
   const arg = (k) => { const i = argv.indexOf(k); return i > -1 ? argv[i + 1] : null; };
-  if (argv[0] !== 'verify') { console.error('usage: employer-verification.mjs verify [--jobs file] [--only APP-..] [--out file]'); process.exit(2); }
+  if (argv[0] !== 'verify') { console.error('usage: employer-verification.mjs verify [--jobs file] [--only APP-..[,APP-..]] [--out file]'); process.exit(2); }
   const jobsFile = arg('--jobs') || join(ROOT, 'local-files/jobs/pilot-jobs-v2.json');
   const out = arg('--out') || join(ROOT, 'local-files/jobs/employer-verification.json');
-  const only = arg('--only');
-  const jobs = JSON.parse(readFileSync(jobsFile, 'utf8')).jobs.filter((j) => !only || j.application_id === only);
+  const only = arg('--only')?.split(',');
+  const jobs = JSON.parse(readFileSync(jobsFile, 'utf8')).jobs.filter((j) => !only || only.includes(j.application_id));
   const histFile = join(ROOT, 'local-files/imports/applications.json');
   const hist = existsSync(histFile) ? new Map(JSON.parse(readFileSync(histFile, 'utf8')).map((r) => [r['Application ID'], r])) : new Map();
   const linksFile = join(ROOT, 'local-files/jobs/employer-links.json'); // optional, human-maintained: { "APP-..": ["https://..."] }
   const links = existsSync(linksFile) ? JSON.parse(readFileSync(linksFile, 'utf8')) : {};
   const deps = await liveDeps();
   const records = [];
+  try {
   for (const job of jobs) {
     const h = hist.get(job.application_id) || null;
     const r = await verifyJob(job, { ...deps, history: h, extraLinks: links[job.application_id] || [] });
     r.channel_guard = channelGuard(job, h);
     // Suggestions only: approved records and discovery datasets are never changed here.
     const v = r.application_emails.map((e) => e.address);
-    if (r.status === 'VERIFIED' && v.length && !v.includes(job.application_email)) r.suggested_record_update = { application_email: v[0], requires_human_approval: true };
+    if (r.status === 'VERIFIED' && r.preferred_channel === 'EMAIL' && !v.includes(job.application_email)) r.suggested_record_update = { application_email: v[0], requires_human_approval: true };
     records.push(r);
     console.log(`${r.application_id} ${r.status.padEnd(9)} ${r.route.padEnd(7)} ${(v.join(',') || '-').padEnd(24)} ${r.company}`);
   }
+  } finally { await deps.close(); }
   let prev = [];
-  if (only && existsSync(out)) prev = JSON.parse(readFileSync(out, 'utf8')).records.filter((r) => r.application_id !== only);
+  if (only && existsSync(out)) prev = JSON.parse(readFileSync(out, 'utf8')).records.filter((r) => !only.includes(r.application_id));
   const all = [...prev, ...records];
   const doc = { generated_at: new Date().toISOString(), rules_sha256: sha(readFileSync(join(ROOT, 'config/verification/rules.json'))), jobs_file: jobsFile,
     untrusted_fields: ['evidence', 'text', 'page_title', 'notes'], automatic_sending: false, summary: summarize(all), records: all };

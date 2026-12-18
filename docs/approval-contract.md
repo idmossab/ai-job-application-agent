@@ -10,7 +10,7 @@ WF09 (fresh) + sheet ─► WF11 export ─► worker inbox <batch>.json + <batc
                        └► queue/revoked/<APP-ID>.json
 ```
 
-Code: `scripts/approval-contract.mjs`. Workflow 10 node source: `n8n/workflow-10/*.js`. Both implementations must
+Code: `scripts/approval-contract.mjs`. Workflow node sources: `n8n/workflow-NN/*.js`. Both implementations must
 reproduce `examples/applications/approval-vectors.json`. Run `scripts/approval-contract.test.mjs` to check this.
 
 ## 1. Review fingerprint (Workflow 10, column "Review Fingerprint")
@@ -90,7 +90,7 @@ See `examples/applications/approved-jobs.example.json`. Required fields:
   - `description_complete: true`
 
 `application-docs.mjs` checks every record twice: at `check`, and again at `render` (just before generation).
-A record passes only if all of these hold:
+A record passes only if all of these hold (plus section 4a):
 
 1. Every field above is valid.
 2. The **review fingerprint**, recomputed from `review` + `job` + `approval.cv_sha256` + `profile_id`, matches.
@@ -99,6 +99,25 @@ A record passes only if all of these hold:
    5 minutes in the future.
 5. `cv_sha256` equals the approved profile's CV hash, and the CV file is unchanged.
 6. There is no revocation dated at or after `approved_at`.
+
+## 4a. Delivery channel and attachment requirements (Step 10H)
+
+- Workflow 10 resolves the channel from the employer verification and the sheet's **Selected Channel** (one verified
+  channel = used; EMAIL and PORTAL = the reviewer chooses). For a verified route it writes into the approved job:
+  `application_email` = the verified address (EMAIL) or `null` (PORTAL), and `application_method` =
+  `"<E-Mail to the verified employer address | Employer portal> (verification <12 hex>) | attachments: <docs> | rules: <rules>"`.
+  Both fields are already in the review and approval fingerprints, so the channel and the requirements are approved facts.
+  Workflow 11 recomputes the same (`resolveDelivery()`, identical copy).
+- `deliveryChannel()` (`scripts/approval-contract.mjs`): EMAIL only for the verified e-mail method with a valid address;
+  PORTAL for the portal method without an address, or a legacy posting route (approved before channel selection) without
+  an address. An address alone never makes EMAIL. An exported `delivery_channel`, if present, must match.
+- `approvedRequirements()` parses the attachments and rules (same expression as Workflow 12). Supporting documents
+  (all but `cover_letter`, `cv`, `salary_expectation`, `start_date`) must be `status: "approved"` with a matching sha256
+  in `$LOCAL_FILES/documents/approved.json` (`approved-documents/v1`). Supported rules: `separate_cover_letter_pdf`,
+  `combined_supporting_pdf` (CV + supporting documents → `cv-and-documents.pdf`), `pdf_only`. Anything else blocks.
+- Workflows 12–14 validate exactly `metadata.attachments` (+ `email.txt|html` for EMAIL). Versions without
+  `metadata.attachments` (generated earlier, e.g. Betzold) keep the four-file set and their document approval.
+- Vectors: `approval-vectors.json` → `delivery_channel`, `approved_requirements`.
 
 ## 5. Revocation
 
@@ -123,11 +142,10 @@ The worker handles each case like this:
 | Batch found in `processing/` at start | Fails it as `interrupted` (retryable). Documents already generated are kept. |
 | Same inputs resubmitted | Reports `already_generated`; nothing is regenerated. |
 
-## 7. Workflow 11 (built: `node scripts/wf11-build.mjs`)
+## 7. Workflow 11 (source: `n8n/workflow-11/`)
 
-Source: `n8n/workflow-11/*.js`. The build writes `local-files/n8n/11 - Approved Applications to Claude Worker.json`,
-which is git-ignored, and reuses the Workflow 09 call, CV hash and sheet nodes from the corrected Workflow 10.
-`scripts/wf11.test.mjs` runs Workflow 09 → 10 → 11 → the worker offline.
+Code nodes and sanitized skeleton in `n8n/workflow-11/`; `node scripts/n8n-sync.mjs build` writes the importable file to
+`local-files/n8n/import/11.json` (git-ignored). `scripts/wf11.test.mjs` runs Workflow 09 → 10 → 11 → the worker → 12 offline.
 
 - **Trigger and safety**: manual trigger only. `dry_run: true` in Configuration means nothing is written.
   The workflow only reads Sheets.

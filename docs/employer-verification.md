@@ -19,11 +19,16 @@ Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only
    - The BA `allianzpartnerUrl` (`external: …`).
    - URLs in the history row.
    - The domain of an unverified history email. This is a site hint only; the vacancy must still match on that site.
-2. **Crawl.** Same site, or known ATS hosts. At most `max_pages_per_job` pages. Links are visited in this order:
+2. **Crawl.** Same site, known ATS hosts, or independent recruitment domains: a host that names the company and contains `jobs`, `karriere`, `bewerbung` and similar, e.g. `company-jobs.de` or `bewerbung.company-gruppe.com`. At most `max_pages_per_job` pages.
+   - **Sitemaps:** each seed origin's public sitemaps (from robots.txt, else `/sitemap.xml`; at most 4) are read first. Vacancy URLs whose slug matches the title jump the queue.
+   - **JavaScript pages:** pages that load scripts are rendered once in headless Chrome (career-ops Playwright, honest user agent) when they have almost no server text, or when a career or job-list page contains no title-matching link. At most 3 renders per job.
+   - **Card layouts:** links without text take the text parts of their card.
+
+   Links are visited in this order:
    1. title-matching links, including title/URL pairs from embedded Next.js/Nuxt JSON;
    2. job-list links;
    3. career links.
-3. **Fallback.** If the seeds give no vacancy, `confirmAtEmployer` from career-ops runs. It probes public ATS board APIs.
+3. **Fallback.** If the seeds give no vacancy, `confirmAtEmployer` from career-ops runs. It probes public ATS board APIs through the same robots.txt and pacing gate as every other request.
 4. **Match.** A page counts as the vacancy at one of two levels:
    - `VERIFIED`: title similarity ≥ 0.85, the company name is on the page or its host, and ≥ 60 % of the posting's description words are on the page.
    - `PROBABLE`: the same title and company checks, plus either ≥ 30 % of the description words or the city on the page. A human must confirm a `PROBABLE` page, and it never enters a queue.
@@ -35,7 +40,8 @@ Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only
    - **Portals.** Apply links, in-page apply buttons, forms on ATS hosts, and written instructions ("über unser Online-Bewerbungsformular").
    - **Attachments.** Requested documents, certificate types, PDF grouping rules (separate cover letter, combined CV and supporting documents, single PDF, maximum size, maximum file count) and the exact instruction sentences.
      Privacy and cookie text is ignored.
-6. **Route.** EMAIL, PORTAL, BOTH or UNKNOWN.
+6. **Route.** EMAIL, PORTAL, BOTH or UNKNOWN. German and English instruction phrases are both recognized.
+   - **Conflicts:** any refusal of email applications (on the page or in the posting text) combined with an offered address, or more than one application address, goes into `conflicts`. Such a job gets `preferred_channel: null` and `queue: review`: email is never chosen automatically.
    - `preferred_channel` is EMAIL whenever an application address is verified (email-first), but a human still approves before anything is sent.
    - Statements that refuse email applications are stored as evidence: `email_refused_text` comes from the vacancy page, `posting_email_refused_text` from the posting text.
 
@@ -60,7 +66,7 @@ Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only
 
 ## Known limits
 
-- **No JavaScript rendering:** pages that only render with JavaScript (single-page apps) can't be read.
+- **CAPTCHAs and anti-bot pages:** never solved or bypassed. The host is treated as access-restricted.
 - **No guessing:** employers without any official link or ATS board are not guessed.
 - **ATS application forms:** these often carry no description text, so the match stays PROBABLE.
 - **Site key:** the two-label site key is wrong for `*.co.uk`-style domains.

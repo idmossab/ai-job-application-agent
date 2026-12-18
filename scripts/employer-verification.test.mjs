@@ -2,7 +2,7 @@
 // Usage: node scripts/employer-verification.test.mjs
 import assert from 'node:assert/strict';
 import {
-  extractEmails, extractPortals, extractAttachments, classifyRoute, classifyClause, refusalText, matchVacancy, seedLinks, pageLinks, verifyJob, summarize, pageText,
+  extractEmails, extractPortals, extractAttachments, classifyRoute, classifyClause, refusalText, matchVacancy, seedLinks, pageLinks, sitemapLocs, verifyJob, summarize, pageText,
 } from './employer-verification.mjs';
 
 const page = ({ h1, body, extra = '' }) => `<html><head><title>Karriere | ${h1}</title></head><body><nav><a href="/karriere/jobs/">Jobs</a></nav>
@@ -123,3 +123,55 @@ assert.deepEqual(extractPortals(noise, 'https://x.jobs.personio.de/job/1'), []);
 const tedi = await verifyJob({ ...job, description: 'Bewerbungsunterlagen, die wir per Post oder E-Mail erhalten, können leider nicht berücksichtigt werden.' }, { fetchPage, now: seq });
 assert.equal(tedi.posting_email_refused_text.length, 1);
 console.log('employer-verification noise tests: PASS');
+
+// 10. Step 10G.2: conflicts block email selection; English instructions; recruitment domains; sitemaps; JS render fallback.
+const conflictRoute = classifyRoute(extractEmails('Bitte sende deine Bewerbung per E-Mail an jobs@fiktiv-d.de.'), [], ['Bewerbungen per E-Mail können leider nicht berücksichtigt werden.']);
+assert.equal(conflictRoute.preferred_channel, null); assert.equal(conflictRoute.queue, 'review'); assert.equal(conflictRoute.conflicts.length, 1);
+const two = classifyRoute(extractEmails('Bewerbungen bitte an a@fiktiv-d.de. Alternativ sende deine Bewerbung an b@fiktiv-d.de.'), [{ kind: 'link' }]);
+assert.equal(two.preferred_channel, null); assert.equal(two.queue, 'review');
+assert.equal(classifyClause('Please send your application to'), 'APPLICATION');
+assert.equal(classifyClause('Applications should be sent to'), 'APPLICATION');
+assert.equal(classifyClause('If you have any questions, feel free to contact'), 'ENQUIRY');
+assert.equal(classifyClause('We do not accept applications by e-mail, write to'), 'REFUSED');
+assert.equal(classifyClause('Bewerbungen werden nur online über unser Portal berücksichtigt, nicht an'), 'REFUSED');
+assert.ok(extractPortals('<p>Please apply online via our application portal.</p>', 'https://x.de/').some((p) => p.kind === 'instruction'));
+
+const spa = '<html><head><title>Fiktiv</title></head><body><app-root></app-root><script src="main.js"></script></body></html>';
+const jsSite = {
+  'https://www.fiktiv-e.de/': page({ h1: 'Fiktiv E', body: '<a href="https://www.fiktiv-e-jobs.de/de">Karriere</a><a href="https://www.unrelated-jobs.de/">Jobs</a>' }),
+  'https://www.fiktiv-e-jobs.de/de': spa,
+};
+const rendered = { 'https://www.fiktiv-e-jobs.de/de': page({ h1: 'Stellen', body: '<a href="/de/stelle/42">E-Mail-Marketing- Manager (m/w/d)</a>' }),
+  'https://www.fiktiv-e-jobs.de/de/stelle/42': both };
+const visits = [];
+const jsRec = await verifyJob({ ...job, company: 'Fiktiv E GmbH', description: `${DESC} https://www.fiktiv-e.de/` }, {
+  now: seq,
+  fetchPage: async (u) => { visits.push(u); return jsSite[u] ? { ok: true, status: 200, html: jsSite[u], url: u } : u.endsWith('/stelle/42') ? { ok: true, status: 200, html: spa, url: u } : { ok: false, status: 404 }; },
+  render: async (u) => (rendered[u] ? { ok: true, status: 200, html: rendered[u], url: u } : { ok: false, reason: 'anti_bot' }),
+});
+assert.equal(jsRec.status, 'VERIFIED'); assert.equal(jsRec.vacancy.url, 'https://www.fiktiv-e-jobs.de/de/stelle/42');
+assert.ok(jsRec.fetch_log.some((f) => f.mode === 'browser' && f.ok));
+assert.ok(!visits.includes('https://www.unrelated-jobs.de/')); // recruiting domain must name the company
+
+const smRec = await verifyJob({ ...job, description: 'https://karriere.fiktiv-schulbedarf.de/' }, {
+  now: seq, fetchPage,
+  sitemap: async () => ({ urls: ['https://karriere.fiktiv-schulbedarf.de/karriere/jobs/e-mail-marketing-manager-m-w-d/'], log: [{ url: 'https://karriere.fiktiv-schulbedarf.de/sitemap.xml', ok: true, status: 200 }] }),
+});
+assert.equal(smRec.status, 'VERIFIED'); assert.ok(smRec.fetch_log.some((f) => f.mode === 'sitemap'));
+assert.equal(smRec.fetch_log.filter((f) => f.mode === 'http').length, 1); // sitemap hit fetched first
+const botRec = await verifyJob({ ...job, description: 'https://www.fiktiv-e-jobs.de/de' }, { now: seq, fetchPage: async (u) => ({ ok: true, status: 200, html: spa, url: u }), render: async () => ({ ok: false, reason: 'anti_bot' }) });
+assert.equal(botRec.status, 'NOT_FOUND'); assert.ok(botRec.notes.some((n) => /restricted/.test(n)));
+assert.deepEqual(sitemapLocs('<urlset><url><loc> https://a.de/x?a=1&amp;b=2 </loc></url></urlset>'), ['https://a.de/x?a=1&b=2']);
+console.log('employer-verification 10G.2 tests: PASS');
+// A text-rich career page whose job list loads by script is rendered once; its rendered links lead to the vacancy.
+const listShell = page({ h1: 'Aktuelle Jobs', body: `<p>${'Karriere bei uns. '.repeat(40)}</p><script src="jobs.js"></script>` });
+const lr = await verifyJob({ ...job, description: 'https://karriere.fiktiv-schulbedarf.de/jobs' }, { now: seq,
+  fetchPage: async (u) => (u.endsWith('/jobs') ? { ok: true, status: 200, html: listShell, url: u } : site[u] ? { ok: true, status: 200, html: site[u], url: u } : { ok: false, status: 404 }),
+  render: async (u) => ({ ok: true, status: 200, url: u, html: page({ h1: 'Aktuelle Jobs', body: '<a href="/karriere/jobs/e-mail-marketing-manager-m-w-d/">E-Mail-Marketing- Manager (m/w/d)</a>' }) }) });
+assert.equal(lr.status, 'VERIFIED'); assert.equal(lr.fetch_log.filter((f) => f.mode === 'browser').length, 1);
+console.log('employer-verification render-on-list test: PASS');
+// Card layout: empty stretched link after the title; the previous card's text is not attributed to it.
+const cards = '<div class="card"><div class="t">Lagerhelfer (m/w/d)</div><a href="/rx/1"></a></div><div class="card"><div>München</div><div class="t">E-Mail-Marketing- Manager (m/w/d)</div><div>Offen seit 1.12.</div><a class="stretched" href="/rx/2"></a></div>';
+const cl = pageLinks(cards, 'https://jobs.fiktiv.de/');
+assert.match(cl[1].text, /E-Mail-Marketing- Manager/); assert.doesNotMatch(cl[1].text, /Lagerhelfer/); assert.doesNotMatch(cl[0].text, /E-Mail/);
+console.log('employer-verification card-link test: PASS');

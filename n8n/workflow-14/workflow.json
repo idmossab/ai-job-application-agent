@@ -1,0 +1,1270 @@
+{
+  "name": "14 - Document Review & Approval",
+  "nodes": [
+    {
+      "id": "9653fddc-06d3-4c74-a277-7a859f5423db",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        340
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "cb4be2ae-39d1-4c0c-877f-6ae7d4c062b6",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        340
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d8311aa2-4a4b-42bb-bfd0-255028ab2c0e",
+              "name": "spreadsheet_id",
+              "value": "SPREADSHEET_ID",
+              "type": "string"
+            },
+            {
+              "id": "38c79c81-e5b4-4fc4-bd02-5ed947014386",
+              "name": "review_tab",
+              "value": "Document Review",
+              "type": "string"
+            },
+            {
+              "id": "3fd003d3-1258-4662-985e-0b0c2145599f",
+              "name": "new_sheet_id",
+              "value": 714014,
+              "type": "number"
+            },
+            {
+              "id": "d99ac85d-9e81-487d-87fd-80d9c2797890",
+              "name": "approval_files_enabled",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "b96c43e3-85a2-42da-8ed6-7a99c6dc5410",
+              "name": "worker_completed_dir",
+              "value": "/files/worker/completed",
+              "type": "string"
+            },
+            {
+              "id": "fed8fb4f-853c-4f5d-8af4-e022e7767c73",
+              "name": "applications_dir",
+              "value": "/files/applications",
+              "type": "string"
+            },
+            {
+              "id": "03124e0b-c6b9-42e7-a784-e2f6aa3c7f9d",
+              "name": "cvs_dir",
+              "value": "/files/cvs",
+              "type": "string"
+            },
+            {
+              "id": "01e5ff21-e298-41d8-8d7d-3f9d1dfdeaec",
+              "name": "revoked_dir",
+              "value": "/files/queue/revoked",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "70a3a154-f665-44cb-9c0f-c3a77635f939",
+      "name": "Get Spreadsheet Info",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        340
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://sheets.googleapis.com/v4/spreadsheets/' + $('Configuration').first().json.spreadsheet_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "sheets.properties(sheetId,title)"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f10fb184-e474-4917-85c7-fef16ede40fb",
+      "name": "Setup Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:setup-plan.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "b8fa482d-77b9-4499-8906-43d053cbd741",
+      "name": "Tab Missing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        340
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3f45e783-4c81-4dd3-9077-d13a9b3e8014",
+              "leftValue": "={{ $json.create === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6f3b8fce-ec8a-4d27-996a-8181c06581bb",
+      "name": "Create Document Review Tab",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        160
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://sheets.googleapis.com/v4/spreadsheets/' + $('Configuration').first().json.spreadsheet_id + ':batchUpdate' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      }
+    },
+    {
+      "id": "0c6f66f0-e40e-49eb-a65e-31e72b170cfc",
+      "name": "Read Worker Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.worker_completed_dir }}/*.json",
+        "options": {}
+      }
+    },
+    {
+      "id": "d6097e4b-420f-44f8-b9e9-eb8c2254386e",
+      "name": "Load Worker Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-worker-files.js"
+      }
+    },
+    {
+      "id": "1b67711f-5ce6-4b32-b925-3417f066f44a",
+      "name": "Read Application Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.applications_dir }}/*/*/*",
+        "options": {}
+      }
+    },
+    {
+      "id": "6260da5f-be84-405a-983b-d18aec13ad94",
+      "name": "Load Application Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-application-files.js"
+      }
+    },
+    {
+      "id": "2b573205-75bb-4a4f-a4c9-08a23fc2bd0a",
+      "name": "Read CV Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.cvs_dir }}/*.pdf",
+        "options": {}
+      }
+    },
+    {
+      "id": "810a0c52-4095-493a-a72e-c103e98641b3",
+      "name": "Load CV Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-cv-files.js"
+      }
+    },
+    {
+      "id": "9812ac4c-2f68-41b8-94cf-f4df3ae3d6f1",
+      "name": "Read Revocations",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.revoked_dir }}/*.json",
+        "options": {}
+      }
+    },
+    {
+      "id": "0abacd41-9b0b-415b-ad36-77ebd9e75248",
+      "name": "Load Revocations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-revocations.js"
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Review Queue"
+        },
+        "options": {}
+      },
+      "name": "Read Review Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        0,
+        760
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "219ac685-7f37-4ddb-8dad-718eefe6655f",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Applications"
+        },
+        "options": {}
+      },
+      "name": "Read Applications",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        220,
+        760
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "f06bf315-1784-4afc-a83c-0711c75d5a7b",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Blocklist"
+        },
+        "options": {}
+      },
+      "name": "Read Blocklist",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        440,
+        760
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "5e7aacc6-2a31-49ff-b2c0-c6a10d07d85f",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Document Review"
+        },
+        "options": {}
+      },
+      "name": "Read Document Review",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        660,
+        760
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "013f428b-711a-47d2-8c51-c3f4789ad0ac",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "ad16401f-9396-4ffe-aa8d-8b89ff6ee3c1",
+      "name": "Evaluate & Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        760
+      ],
+      "parameters": {
+        "jsCode": "@file:evaluate-plan.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "c956df4e-0715-4cae-9fe8-67b382752e27",
+      "name": "Test Oracle",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        760
+      ],
+      "parameters": {
+        "jsCode": "@file:test-oracle.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Document Review"
+        },
+        "options": {}
+      },
+      "name": "Re-read Before Write",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        0,
+        980
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "f9d4a28d-93ca-4000-acd4-58646f987e91",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "16c10235-5b99-45aa-b397-ea4f37839035",
+      "name": "Guard Resets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        980
+      ],
+      "parameters": {
+        "jsCode": "@file:guard-resets.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "168b45d5-2912-4602-9cf0-85c2b364108f",
+      "name": "Split Rows",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        440,
+        980
+      ],
+      "parameters": {
+        "fieldToSplitOut": "rows",
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Document Review"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "Application ID"
+          ],
+          "schema": [
+            {
+              "id": "Application ID",
+              "displayName": "Application ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Job Title",
+              "displayName": "Job Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Match Score",
+              "displayName": "Match Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Document Version",
+              "displayName": "Document Version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Delivery Method",
+              "displayName": "Delivery Method",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Recipient Email",
+              "displayName": "Recipient Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Application URL",
+              "displayName": "Application URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Cover Letter Path",
+              "displayName": "Cover Letter Path",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "CV Path",
+              "displayName": "CV Path",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email Preview",
+              "displayName": "Email Preview",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Validation Status",
+              "displayName": "Validation Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Review Decision",
+              "displayName": "Review Decision",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "User Notes",
+              "displayName": "User Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Decision Date",
+              "displayName": "Decision Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Document Fingerprint",
+              "displayName": "Document Fingerprint",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Delivery Status",
+              "displayName": "Delivery Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "name": "Upsert Document Review",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        880,
+        980
+      ],
+      "id": "743aa216-44fc-416d-bc88-346b9b506764",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Document Review"
+        },
+        "options": {}
+      },
+      "name": "Read Back Document Review",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1100,
+        980
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "aca1a8a9-271e-4b37-946b-ff07d06940e4",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "923e6480-aefb-4809-b782-0f94691b62b6",
+      "name": "Validate Sync",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        980
+      ],
+      "parameters": {
+        "jsCode": "@file:validate-sync.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "5f053386-6c47-43bd-947c-84408b17d60a",
+      "name": "Approval File Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        980
+      ],
+      "parameters": {
+        "jsCode": "@file:approval-file-plan.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "e5972bdf-b92c-4ec6-b9b8-0733224c1c2d",
+      "name": "Write Approval Files?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        980
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "50515b46-625a-4d34-bade-aa46e56ab3c9",
+              "leftValue": "={{ $json.enabled === true && $json.writes.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d000cc54-81b1-41b6-a0ed-61237cd18636",
+      "name": "Approval Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        800
+      ],
+      "parameters": {
+        "jsCode": "@file:approval-files.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "1e65755d-06f3-4ef5-91b2-763584dd8d8c",
+      "name": "Write Approval Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        800
+      ],
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "bcb5ddb0-8087-4fc2-80ca-7603e58ec8ac",
+      "name": "Final Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        980
+      ],
+      "parameters": {
+        "jsCode": "@file:final-summary.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "0dd1d22e-2037-433b-aa73-cf57e3699384",
+      "name": "Note - Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -260
+      ],
+      "parameters": {
+        "content": "## 14 - Document Review & Approval\nSyncs completed Claude Worker documents into the **Document Review** tab (new rows start as Pending) and turns an explicit, still-valid **Approve** into document-approval.json (Workflow 12 contract).\n- Manual trigger only. **approval_files_enabled = false** by default: nothing is written to the application folders.\n- Only the Document Review tab is written. No Gmail, no drafts, no sending.\n- Review Decision: Pending / Approve / Regenerate / Skip. Human decisions and notes are never overwritten; a change in documents, recipient, delivery method or approval resets Approve/Regenerate to Pending and keeps an AUDIT| row.\n- Portal applications stay portal-only; recipients come only from the approved record. Previews: local file paths and the e-mail text, no uploads.",
+        "width": 1400,
+        "height": 240,
+        "color": 5
+      }
+    },
+    {
+      "id": "edbc3cd7-4e71-4547-97d0-15e12dc1fbc2",
+      "name": "Note - Inputs",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        0
+      ],
+      "parameters": {
+        "content": "### 1. Setup & inputs\nCreates the tab once (header, dropdown, banding, filter, colours). Reads worker reports, document folders (SHA-256), CVs, revocations, Review Queue, Applications, Blocklist, Document Review.",
+        "width": 3120,
+        "height": 520,
+        "color": 4
+      }
+    },
+    {
+      "id": "c18ee416-5d4c-4b14-ae08-3af6ca31f756",
+      "name": "Note - Evaluate",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        620
+      ],
+      "parameters": {
+        "content": "### 2. Validate, plan, test\nWorkflow 12 rules (copied) + sync plan. Fictional self-tests must all pass, otherwise nothing is written.",
+        "width": 1380,
+        "height": 320,
+        "color": 6
+      }
+    },
+    {
+      "id": "26a917f8-544b-4ee4-b43c-ebdc8662b7ce",
+      "name": "Note - Sync",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        940
+      ],
+      "parameters": {
+        "content": "### 3. Sync (race-safe)\nRe-read, Guard Resets (drops a reset if the decision changed meanwhile), upsert by Application ID, read back, Validate Sync.",
+        "width": 1600,
+        "height": 320,
+        "color": 3
+      }
+    },
+    {
+      "id": "0783110f-b859-42b4-996c-96e591109898",
+      "name": "Note - Files",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        620
+      ],
+      "parameters": {
+        "content": "### 4. Approval files (only when approval_files_enabled = true)\nAPPROVE writes document-approval.json; REVOKE marks an outdated one as REVOKED. Identical files are not rewritten.",
+        "width": 900,
+        "height": 640,
+        "color": 2
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Get Spreadsheet Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Spreadsheet Info": {
+      "main": [
+        [
+          {
+            "node": "Setup Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Setup Plan": {
+      "main": [
+        [
+          {
+            "node": "Tab Missing?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tab Missing?": {
+      "main": [
+        [
+          {
+            "node": "Create Document Review Tab",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Worker Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Document Review Tab": {
+      "main": [
+        [
+          {
+            "node": "Read Worker Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Worker Files": {
+      "main": [
+        [
+          {
+            "node": "Load Worker Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Worker Files": {
+      "main": [
+        [
+          {
+            "node": "Read Application Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Application Files": {
+      "main": [
+        [
+          {
+            "node": "Load Application Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Application Files": {
+      "main": [
+        [
+          {
+            "node": "Read CV Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CV Files": {
+      "main": [
+        [
+          {
+            "node": "Load CV Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load CV Files": {
+      "main": [
+        [
+          {
+            "node": "Read Revocations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Revocations": {
+      "main": [
+        [
+          {
+            "node": "Load Revocations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Revocations": {
+      "main": [
+        [
+          {
+            "node": "Read Review Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Review Queue": {
+      "main": [
+        [
+          {
+            "node": "Read Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Applications": {
+      "main": [
+        [
+          {
+            "node": "Read Blocklist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Blocklist": {
+      "main": [
+        [
+          {
+            "node": "Read Document Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Document Review": {
+      "main": [
+        [
+          {
+            "node": "Evaluate & Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate & Plan": {
+      "main": [
+        [
+          {
+            "node": "Test Oracle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Oracle": {
+      "main": [
+        [
+          {
+            "node": "Re-read Before Write",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-read Before Write": {
+      "main": [
+        [
+          {
+            "node": "Guard Resets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard Resets": {
+      "main": [
+        [
+          {
+            "node": "Split Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Rows": {
+      "main": [
+        [
+          {
+            "node": "Upsert Document Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Document Review": {
+      "main": [
+        [
+          {
+            "node": "Read Back Document Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Back Document Review": {
+      "main": [
+        [
+          {
+            "node": "Validate Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Sync": {
+      "main": [
+        [
+          {
+            "node": "Approval File Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval File Plan": {
+      "main": [
+        [
+          {
+            "node": "Write Approval Files?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Approval Files?": {
+      "main": [
+        [
+          {
+            "node": "Approval Files",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval Files": {
+      "main": [
+        [
+          {
+            "node": "Write Approval Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Approval Files": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false
+}

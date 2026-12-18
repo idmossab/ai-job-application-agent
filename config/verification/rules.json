@@ -1,14 +1,19 @@
 {
   "description": "Employer verification rules. Profile-independent. Regexes are case-insensitive JavaScript patterns applied to untrusted page text.",
   "crawl": {
-    "max_pages_per_job": 12,
+    "max_pages_per_job": 15,
     "max_instruction_pages": 2,
     "min_delay_ms": 2000,
     "max_crawl_delay_s": 30,
     "timeout_ms": 15000,
     "max_bytes": 3000000,
-    "career_link": "karriere|career|jobs?\\b|stellen|vacanc|offene[\\s-]+position|jobb[öo]rse|ausschreibung",
+    "career_link": "karriere|career|jobs?\\b|stellen|vacanc|offene[\\s-]+position|jobb[öo]rse|ausschreibung|bewerbung|recruit|talent",
     "job_list_link": "alle\\s+(jobs|stellen)|stellenangebote|job-?search|jobsuche|offene\\s+stellen|all\\s+jobs|stellenb[öo]rse|vacancies",
+    "recruitment_host": "(^|[.-])(jobs?|karriere|career|careers|bewerbung|recruiting|talent)([.-]|$)",
+    "max_sitemap_urls": 5000,
+    "max_sitemaps": 4,
+    "render_min_text": 400,
+    "max_renders_per_job": 3,
     "instruction_link": "bewerbungsprozess|bewerbungsablauf|so bewirbst|so bewerben|bewerbungstipps|bewerbungshinweise|application process|how to apply",
     "aggregator_hosts": "(^|\\.)(arbeitsagentur\\.de|stepstone\\.de|indeed\\.(com|de)|monster\\.de|xing\\.com|linkedin\\.com|finest-jobs\\.com|jobware\\.de|stellenanzeigen\\.de|kimeta\\.de|jobs\\.de|meinestadt\\.de|arbeitnow\\.com|glassdoor\\.(com|de)|jobvector\\.de|absolventa\\.de|yourfirm\\.de|joblift\\.de|talent\\.com|jooble\\.org)$",
     "ats_hosts": "(^|\\.)(jobs\\.personio\\.(de|com)|softgarden\\.(io|de)|rexx-systems\\.com|dvinci-easy\\.com|dvinci\\.de|concludis\\.de|onlyfy\\.jobs|prescreen\\.io|successfactors\\.(com|eu)|myworkdayjobs\\.com|greenhouse\\.io|lever\\.co|smartrecruiters\\.com|join\\.com|recruitee\\.com|workable\\.com|bewerbung\\.(de|net)|umantis\\.com|haufe-umantis\\.com|kenjo\\.io|teamtailor\\.com|ashbyhq\\.com|jobs\\.b-ite\\.com|hrworks\\.de|coveto\\.de|milch-und-zucker\\.de|zvoove\\.(de|com)|eightfold\\.ai|onapply\\.de|perbility\\.de)$"
@@ -20,10 +25,10 @@
     "legal_forms": "\\b(gmbh|mbh|ag|kg|kgaa|se|ug|ohg|gbr|e\\.?\\s?v|co|stiftung|holding|deutschland|germany|group|gruppe|haftungsbeschränkt)\\b"
   },
   "email": {
-    "refused": "(per|via)\\s+(post|e-?\\s?mail|mail)[^.]{0,80}\\b(nicht|keine|leider)\\b|\\b(keine|nicht)\\b[^.]{0,50}(per|via)\\s+(e-?\\s?mail|mail)|ausschlie(ß|ss)lich\\s+(online|über\\s+(unser|unsere|das|den)\\s+(online|bewerber|karriere|portal|formular))|only\\s+(online|via\\s+(our|the)\\s+(portal|form))|not\\s+(accept|consider)[^.]{0,40}e-?mail",
+    "refused": "(per|via)\\s+(post|e-?\\s?mail|mail)[^.]{0,80}\\b(nicht|keine|leider)\\b|\\b(keine|nicht)\\b[^.]{0,50}(per|via)\\s+(e-?\\s?mail|mail)|ausschlie(ß|ss)lich\\s+(online|über\\s+(unser|unsere|das|den)\\s+(online|bewerber|karriere|portal|formular))|only\\s+(online|via\\s+(our|the)\\s+(portal|form))|not\\s+(accept|consider)[^.]{0,40}e-?mail|(we|applications?)\\s+(do\\s+not|cannot|can't|will\\s+not)\\s+(accept|consider|process)[^.]{0,60}(e-?mail|post)|e-?mail\\s+applications?\\s+(are|will)\\s+not|nur\\s+(online|über\\s+(unser|das|den))[^.]{0,40}(berücksichtig|annehm|bearbeit)",
     "privacy": "datenschutz|datenverarbeitung|cookies?|privacy|dsgvo|gdpr|personenbezogen|data\\s+protection|auskunftsersuchen|betroffenenrechte",
-    "enquiry": "\\b(rück)?fragen\\b|frage\\b|questions?|auskunft|informationen|kontakt(ieren)?|contact|ansprechpart|beantwort|telefon|melde\\s+dich|wende\\s+dich|wenden\\s+sie\\s+sich",
-    "application_phrase": "bewerbung(en|sunterlagen)?\\s+(bitte\\s+)?(gerne\\s+)?(per|via)\\s+(e-?\\s?mail|mail)|bewerbungsunterlagen\\s+(bitte\\s+)?an\\b|bewerbungen\\s+(bitte\\s+)?an\\b|per\\s+(e-?\\s?)?mail\\s+bewerben|bewirb\\s+dich[^.]{0,30}per\\s+(e-?\\s?)?mail|bewerben\\s+sie\\s+sich[^.]{0,30}per\\s+(e-?\\s?)?mail|apply\\s+(by|via)\\s+e-?mail|send\\s+your\\s+(application|cv|resume)",
+    "enquiry": "\\b(rück)?fragen\\b|frage\\b|questions?|auskunft|informationen|kontakt(ieren)?|contact|ansprechpart|beantwort|telefon|melde\\s+dich|wende\\s+dich|wenden\\s+sie\\s+sich|if\\s+you\\s+have\\s+(any\\s+)?questions|for\\s+(further\\s+)?information|get\\s+in\\s+touch|reach\\s+out",
+    "application_phrase": "bewerbung(en|sunterlagen)?\\s+(bitte\\s+)?(gerne\\s+)?(per|via)\\s+(e-?\\s?mail|mail)|bewerbungsunterlagen\\s+(bitte\\s+)?an\\b|bewerbungen\\s+(bitte\\s+)?an\\b|per\\s+(e-?\\s?)?mail\\s+bewerben|bewirb\\s+dich[^.]{0,30}per\\s+(e-?\\s?)?mail|bewerben\\s+sie\\s+sich[^.]{0,30}per\\s+(e-?\\s?)?mail|apply\\s+(by|via)\\s+e-?mail|send\\s+your\\s+(application|cv|resume)|(please\\s+)?(send|e-?mail|submit)\\s+(us\\s+)?your\\s+(complete\\s+)?(application|cv|resume|documents)|applications?\\s+(should\\s+be\\s+)?(sent|addressed|submitted)\\s+to|apply\\s+(directly\\s+)?(by|via|per)\\s+(e-?\\s?mail|mail)",
     "application_noun": "bewerb|unterlagen|lebenslauf|anschreiben|\\bcv\\b|resume|application",
     "send_verb": "\\b(send|sende|senden|sendest|schick|schicke|schicken|schickst|übermittel|einreich|reiche|reichen|richte|richten|mailen|submit|zukommen)",
     "obfuscated_at": "\\s*[\\[(]\\s*(at|ät)\\s*[\\])]\\s*",
@@ -32,7 +37,7 @@
   },
   "portal": {
     "anchor": "jetzt\\s+(online\\s+)?bewerben|online\\s+bewerben|hier\\s+bewerben|zur\\s+bewerbung|bewerbung\\s+starten|bewerbungsformular|apply\\s+(now|online|here)|^\\s*bewerben\\s*$|^\\s*apply\\s*$",
-    "instruction": "online-?\\s?bewerbungsformular|bewerbungsformular|karriereportal|bewerberportal|bewerbermanagement|über\\s+(unser|unsere|unseren|das|den)\\s+(online|karriere|bewerber|button|portal|formular)|über\\s+unsere\\s+karriereseite|(lade|laden)\\s[^.]{0,80}hoch|apply\\s+(via|through)\\s+(our|the)\\s+(portal|website|form)"
+    "instruction": "online-?\\s?bewerbungsformular|bewerbungsformular|karriereportal|bewerberportal|bewerbermanagement|über\\s+(unser|unsere|unseren|das|den)\\s+(online|karriere|bewerber|button|portal|formular)|über\\s+unsere\\s+karriereseite|(lade|laden)\\s[^.]{0,80}hoch|apply\\s+(via|through)\\s+(our|the)\\s+(portal|website|form)|apply\\s+online|online\\s+application\\s+form|application\\s+portal"
   },
   "attachments": {
     "context": "bewerb|unterlagen|application|pdf|anhang|anhänge|anlage|datei|dokument|attachment|\\bmb\\b",

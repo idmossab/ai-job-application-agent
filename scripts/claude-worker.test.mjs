@@ -171,6 +171,25 @@ out({ is_error: false, result: 'RESULT done' });
   assert.equal((await once({ fixture: F })).status, 'completed');
   assert.equal((await once({ fixture: F })).status, 'idle');
   assert.ok(!existsSync(join(F, 'worker/worker.lock')));
+  // EMAIL and PORTAL (approved Selected Channel) in one batch; the PORTAL employer requires CV + certificates combined (human-approved document).
+  const cert = (await renderPdf('<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"></head><body><p>Zeugnis (fiktiv)</p></body></html>')).pdf;
+  mkdirSync(join(LF, 'documents'), { recursive: true }); writeFileSync(join(LF, 'documents/zeugnisse.pdf'), cert);
+  writeFileSync(join(LF, 'documents/approved.json'), JSON.stringify({ schema: 'approved-documents/v1', documents: { certificates: { file: 'zeugnisse.pdf', sha256: sha(cert), status: 'approved' } } }));
+  const portal = id => { const r = job(id); r.review.application_method = 'Employer portal (verification 0123456789ab) | attachments: certificates, cover_letter, cv | rules: combined_supporting_pdf';
+    r.job = { ...r.job, application_email: null };
+    r.approval.review_fingerprint = reviewFingerprint(reviewJob(r), sha(pdf), r.profile_id); r.approval.fingerprint = approvalFingerprint(r); return r; };
+  submit('b-channels', [job('APP-CHEMAIL1'), portal('APP-CHPORTAL')]);
+  r = await once({ fixture: F }); rep = report(r);
+  assert.equal(r.status, 'completed', JSON.stringify(rep));
+  assert.deepEqual(rep.jobs.map(j => [j.application_id, j.result, j.delivery_channel, j.attachments]), [
+    ['APP-CHEMAIL1', 'documents_ready', 'EMAIL', ['cover-letter.pdf', 'cv.pdf']],
+    ['APP-CHPORTAL', 'documents_ready', 'PORTAL', ['cover-letter.pdf', 'cv-and-documents.pdf']]]);
+  // Missing required document: the PORTAL job is rejected before the CLI is called.
+  rmSync(join(LF, 'documents/approved.json'));
+  const callsBefore = calls();
+  submit('b-nodoc', [portal('APP-NODOC001')]);
+  r = await once({ fixture: F }); rep = report(r);
+  assert.equal(rep.status, 'nothing_to_do'); assert.match(rep.jobs[0].reasons.join(), /required document "certificates"/); assert.equal(calls(), callsBefore);
   console.log('claude-worker mock tests ok');
 
   if (process.env.WORKER_E2E === '1') {

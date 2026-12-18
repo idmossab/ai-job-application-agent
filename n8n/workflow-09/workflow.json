@@ -1,0 +1,488 @@
+{
+  "name": "09 - Application Review Queue",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1621d3f-fd65-4e2c-9b91-5d37e578c919",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d6c1e002-021f-4f4d-a56e-f27a3e7ae98e",
+              "name": "dataset_path",
+              "value": "/files/jobs/pilot-jobs-v2.json",
+              "type": "string"
+            },
+            {
+              "id": "3e151432-a44b-4d4f-9151-88db66403fdf",
+              "name": "started_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "54d1aa87-b386-4e67-b753-22a32411985d",
+              "name": "rules",
+              "value": "{\"workflow_08_id\":\"TlqpqrYAau3iZRZe\",\"workflow_07_id\":\"SujOTptDHCnZFSPr\",\"timezone\":\"Africa/Casablanca\",\"approval_min_score\":75,\"high_priority_min_score\":75,\"email_relevant_categories\":[\"Email Marketing\",\"Email-adjacent\"],\"match_classes\":[\"NEW\",\"EXISTING_UNSENT\",\"POSSIBLE_DUPLICATE\",\"MANUAL_REVIEW\"],\"excluded_classes\":[\"ALREADY_APPLIED\",\"BLOCKLISTED\",\"EXISTING_DRAFT\",\"CLOSED_OR_SKIPPED\"],\"queue_order\":[\"READY_FOR_APPROVAL\",\"HIGH_PRIORITY_REVIEW\",\"STANDARD_REVIEW\",\"ANALYSIS_ERROR\",\"EXCLUDED\"],\"verification_max_age_days\":14,\"similar_score_band\":5}",
+              "type": "object"
+            },
+            {
+              "id": "15e33a8e-3828-4eb9-a110-65b4389e9ac2",
+              "name": "verification_path",
+              "value": "/files/jobs/employer-verification.json",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "beb95e13-3f6b-4597-b353-ca5d732b8230",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.dataset_path }}",
+        "options": {}
+      },
+      "id": "b4217ec3-55c5-494b-8f22-4e9d7ab531fc",
+      "name": "Read Discovery Jobs",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "98fb1399-4da9-4890-bb6f-e1f16a625c93",
+      "name": "Parse Discovery JSON",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        656,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "WORKFLOW_08",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "771ef0bc-f1ae-4d85-a34f-02830df256f0",
+      "name": "Run Duplicate Check (Workflow 08)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:synthetic-queue-fixtures.js"
+      },
+      "id": "6acbb415-146c-4aa6-aab1-87e0dae3c751",
+      "name": "Synthetic Queue Fixtures",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        1104,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:filter-before-matching.js"
+      },
+      "id": "be1b1092-3166-4d15-bb75-e151cd088900",
+      "name": "Filter Before Matching",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        1328,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7470ca7c-fa9a-4258-938e-eae660640e46",
+              "leftValue": "={{ $json.data.jobs.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "69f703ff-12b7-4ded-8ac9-7168f6ec445f",
+      "name": "Any Jobs To Match?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1536,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8da13c19-3d1e-448c-8389-20bb87d86a0b",
+              "name": "data",
+              "value": "={{ $json.data }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0325f275-d853-45f7-b2ad-cbd527405e5b",
+      "name": "Matching Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1760,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "WORKFLOW_07",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "26d01979-aee8-4a62-bc0c-d7e7af9121ef",
+      "name": "Run Matching (Workflow 07)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1984,
+        -160
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:build-review-queues.js"
+      },
+      "id": "76acea73-7c5c-4ca5-9cad-724329680078",
+      "name": "Build Review Queues",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        2208,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:expected-outcomes-test-oracle.js"
+      },
+      "id": "e1bd8ab9-a557-4401-8443-aeb16eba13db",
+      "name": "Expected Outcomes (Test Oracle)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        2416,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "@file:final-summary.js"
+      },
+      "id": "8d6eafd6-483a-48a5-bfc9-5e5c3fe8275d",
+      "name": "Final Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        2640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Application Review Queue (READ-ONLY)\n1. Duplicate and blocklist check via workflow 08. 2. Blocked, applied, draft and closed jobs are filtered BEFORE workflow 07 (Ollama). 3. Matching via workflow 07. 4. Ranked queues: READY_FOR_APPROVAL, HIGH_PRIORITY_REVIEW, STANDARD_REVIEW, ANALYSIS_ERROR, EXCLUDED.\nDaily Application Limit is a maximum, never a quota. may_apply is always false. No approval, drafts, sending, Gmail or Sheets writes.\nSynthetic tests run in memory only; expected outcomes live only in the Test Oracle node.",
+        "height": 220,
+        "width": 1000
+      },
+      "id": "97954ebf-7b83-4fa1-810a-6e3129177dd7",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -416
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "c914a833-a780-4490-a77b-ea56c1d64bc9",
+      "name": "Sub-workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.verification_path }}",
+        "options": {}
+      },
+      "id": "db140589-456c-4934-afff-6e58e6a8d07c",
+      "name": "Read Employer Verification",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        284,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "2750129a-1100-4439-ba83-2e3b267bf10a",
+      "name": "Parse Employer Verification",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        484,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Read Employer Verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Discovery Jobs": {
+      "main": [
+        [
+          {
+            "node": "Parse Discovery JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Discovery JSON": {
+      "main": [
+        [
+          {
+            "node": "Run Duplicate Check (Workflow 08)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Duplicate Check (Workflow 08)": {
+      "main": [
+        [
+          {
+            "node": "Synthetic Queue Fixtures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Synthetic Queue Fixtures": {
+      "main": [
+        [
+          {
+            "node": "Filter Before Matching",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Before Matching": {
+      "main": [
+        [
+          {
+            "node": "Any Jobs To Match?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Jobs To Match?": {
+      "main": [
+        [
+          {
+            "node": "Matching Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Review Queues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Matching Input": {
+      "main": [
+        [
+          {
+            "node": "Run Matching (Workflow 07)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Matching (Workflow 07)": {
+      "main": [
+        [
+          {
+            "node": "Build Review Queues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Review Queues": {
+      "main": [
+        [
+          {
+            "node": "Expected Outcomes (Test Oracle)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expected Outcomes (Test Oracle)": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sub-workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Employer Verification": {
+      "main": [
+        [
+          {
+            "node": "Parse Employer Verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Employer Verification": {
+      "main": [
+        [
+          {
+            "node": "Read Discovery Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false
+}

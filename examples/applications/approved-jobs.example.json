@@ -16,7 +16,7 @@
         "matching_decision": "ELIGIBLE",
         "match_category": "Email Marketing",
         "missing_mandatory_qualifications": [],
-        "application_method": "email"
+        "application_method": "E-Mail to the verified employer address (verification 0123456789ab) | attachments: cover_letter, cv | rules: none"
       },
       "approval": {
         "approved": true,

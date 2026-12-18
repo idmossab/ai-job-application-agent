@@ -45,3 +45,27 @@ export function approvalFingerprint(rec, hash = sha256) {
     rec.manual_review ?? null, rec.manual_review_ack ?? null, rec.duplicate_status ?? null,
     j.company ?? null, j.title ?? null, j.job_url ?? null, j.application_email ?? null, hash(String(j.description ?? ''))]));
 }
+
+// Delivery channel (Step 10H). Workflows 10/11 write the reviewer's Selected Channel, the verified recipient and the verified
+// attachment requirements into review.application_method / job.application_email, which both fingerprints bind.
+// An address alone never makes EMAIL. Same rules as Workflow 12 "Evaluate & Route" (n8n/workflow-12/evaluate-route.js).
+export const METHOD_EMAIL = 'E-Mail to the verified employer address', METHOD_PORTAL = 'Employer portal';
+export const EMAIL_RE = /^[^\s@<>()",;:]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+export function deliveryChannel(job) {
+  const m = clean(job.application_method), e = clean(job.application_email);
+  if (m.startsWith(METHOD_EMAIL)) return EMAIL_RE.test(e) ? 'EMAIL' : null;
+  if (m.startsWith(METHOD_PORTAL)) return e ? null : 'PORTAL';
+  // Legacy posting route (approved before channel selection, e.g. "arbeitsagentur.de (Bewerben on the posting)"): portal only.
+  if (!m || e || /\be-?mail\b/i.test(m) || /^Channel selection required/.test(m)) return null;
+  return /^https:\/\/\S+$/.test(clean(job.job_url)) ? 'PORTAL' : null;
+}
+
+// Verified attachment requirements carried in the approved method ("... | attachments: cv, certificates | rules: combined_supporting_pdf").
+export function approvedRequirements(method) {
+  const m = /\(verification [0-9a-f]{12}\) \| attachments: ([^|]+) \| rules: ([^|]+)$/.exec(String(method || '')), list = s => s.trim().split(/,\s*/).filter(x => x && x !== 'none' && x !== 'none stated');
+  return m ? { documents: list(m[1]), rules: list(m[2]) } : null;
+}
+export const TEXT_ITEMS = ['salary_expectation', 'start_date']; // answered in the texts, not attached files
+export const SUPPORTED_RULES = ['separate_cover_letter_pdf', 'combined_supporting_pdf', 'pdf_only'];
+// Supporting documents = required documents other than the generated cover letter, the CV and text items.
+export const supportingTypes = req => ((req && req.documents) || []).filter(d => !['cover_letter', 'cv', ...TEXT_ITEMS].includes(d));

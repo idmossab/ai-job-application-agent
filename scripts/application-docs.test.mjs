@@ -160,6 +160,57 @@ try {
   r = run('render', '--queue', q, '--id', 'APP-DEMO0001', '--draft', draft, '--date', '2026-12-17');
   assert.equal(r.code, 0, r.err); assert.equal(r.json.version, 'v2'); assert.ok(existsSync(join(v1, 'metadata.json')));
 
+  // EMAIL / PORTAL = the approved Selected Channel in review.application_method; verified attachment requirements ride along.
+  const M = (kind, docs, rules) => `${kind} (verification 0123456789ab) | attachments: ${docs} | rules: ${rules}`;
+  const via = (method, email, extra = {}) => ({ review: { ...base.review, application_method: method }, job: { ...base.job, application_email: email }, ...extra });
+  const EM = 'E-Mail to the verified employer address', PO = 'Employer portal';
+  const cq = queue([
+    rec('APP-PORTAL01', via(M(PO, 'certificates, cover_letter, cv', 'combined_supporting_pdf'), null)),
+    rec('APP-EMAILDOC', via(M(EM, 'certificates, cover_letter, cv', 'separate_cover_letter_pdf'), base.job.application_email)),
+    rec('APP-WRONGCH', { delivery_channel: 'PORTAL' }),
+  ], 'channels.json');
+  const bad2 = run('check', '--queue', queue([
+    rec('APP-ADDRONLY', via('email', base.job.application_email)),
+    rec('APP-BADADDR', via(M(EM, 'cv', 'none'), 'bewerbung(at)example.org')),
+    rec('APP-PORTALML', via(M(PO, 'cv', 'none'), base.job.application_email)),
+    rec('APP-PENDING', via(M('Channel selection required', 'cv', 'none'), null)),
+    rec('APP-UNSUP', via(M(PO, 'cv', 'single_pdf'), null)),
+  ], 'channels2.json'));
+  for (const id of ['APP-ADDRONLY', 'APP-BADADDR', 'APP-PORTALML', 'APP-PENDING']) assert.match(reasons(bad2, id), /no approved delivery channel/, id);
+  assert.match(reasons(bad2, 'APP-UNSUP'), /unsupported attachment rules: single_pdf/);
+  r = run('check', '--queue', cq);
+  assert.match(reasons(r, 'APP-PORTAL01'), /required document "certificates" missing or not human-approved/);
+  assert.match(reasons(r, 'APP-EMAILDOC'), /required document "certificates"/);
+  assert.match(reasons(r, 'APP-WRONGCH'), /delivery_channel PORTAL does not match/);
+  r = run('render', '--queue', cq, '--id', 'APP-PORTAL01', '--draft', draft);
+  assert.equal(r.code, 1); assert.match(r.err, /not authorized/);
+  const { pdf: cert } = await renderPdf('<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"></head><body><p>Arbeitszeugnis (fiktiv)</p></body></html>');
+  mkdirSync(join(LF, 'documents'), { recursive: true });
+  writeFileSync(join(LF, 'documents/zeugnisse.pdf'), cert);
+  const manifest = status => writeFileSync(join(LF, 'documents/approved.json'), JSON.stringify({ schema: 'approved-documents/v1', documents: { certificates: { file: 'zeugnisse.pdf', sha256: sha(cert), status } } }));
+  manifest('pending_review');
+  assert.match(reasons(run('check', '--queue', cq), 'APP-PORTAL01'), /not human-approved/);
+  manifest('approved');
+  r = run('check', '--queue', cq);
+  assert.deepEqual(r.json.authorized.map(a => [a.application_id, a.delivery_channel]), [['APP-PORTAL01', 'PORTAL'], ['APP-EMAILDOC', 'EMAIL']]);
+  // PORTAL + combined PDF: cover letter + one CV/certificates PDF, no email files.
+  r = run('render', '--queue', cq, '--id', 'APP-PORTAL01', '--draft', draft, '--date', '2026-12-17');
+  assert.equal(r.code, 0, r.err + r.out);
+  const pv = join(OUT, 'APP-PORTAL01/v1'), pm = JSON.parse(readFileSync(join(pv, 'metadata.json'), 'utf8'));
+  assert.deepEqual(pm.attachments, ['cover-letter.pdf', 'cv-and-documents.pdf']);
+  assert.equal(pm.delivery_channel, 'PORTAL'); assert.equal(pm.email_subject, null); assert.equal(pm.sent, false);
+  for (const f of ['cv.pdf', 'email.txt', 'email.html']) assert.ok(!existsSync(join(pv, f)), `PORTAL has no ${f}`);
+  const combined = readFileSync(join(pv, 'cv-and-documents.pdf'));
+  assert.equal(combined.subarray(0, 5).toString(), '%PDF-'); assert.equal((combined.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length, 2);
+  // EMAIL + separate supporting document.
+  r = run('render', '--queue', cq, '--id', 'APP-EMAILDOC', '--draft', draft, '--date', '2026-12-17');
+  assert.equal(r.code, 0, r.err + r.out);
+  const em = JSON.parse(readFileSync(join(OUT, 'APP-EMAILDOC/v1/metadata.json'), 'utf8'));
+  assert.deepEqual(em.attachments, ['cover-letter.pdf', 'cv.pdf', 'certificates.pdf']); assert.ok(existsSync(join(OUT, 'APP-EMAILDOC/v1/email.txt')));
+  // An approved document changed on disk = no longer the approved one: blocked.
+  writeFileSync(join(LF, 'documents/zeugnisse.pdf'), Buffer.concat([cert, Buffer.from('\n% changed')]));
+  assert.match(reasons(run('check', '--queue', cq), 'APP-PORTAL01'), /not human-approved/);
+
   // CV replaced after approval: profile check fails, nothing authorized.
   writeFileSync(join(LF, 'cvs/demo-email.pdf'), Buffer.concat([pdf, Buffer.from('\n% changed')]));
   r = run('check', '--queue', q);

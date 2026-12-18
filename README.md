@@ -115,14 +115,63 @@ node scripts/employer-verification.test.mjs                     # offline, ficti
 ```
 
 Output: `local-files/applications/<APP-ID>/v<N>/` with `cover-letter.pdf|json`, `cv.pdf` (approved copy, hash-checked),
-`email.txt|html`, `metadata.json`, `validation.json`. Status is always `DOCUMENTS_READY_FOR_REVIEW`. Unchanged inputs
-(approval, CV, profile, personal data, letter template) are never generated twice; a re-approval creates the next version.
+`email.txt|html` (EMAIL only), `metadata.json` (`delivery_channel`, ordered `attachments`), `validation.json`.
 
-Still open for n8n: export approved Sheet rows into this file (same fields and fingerprint), map Sheet statuses to
-`application_status`/`duplicate_status`, carry the manual-review acknowledgement, and after human review of the
-documents, record the outcome back in the Sheet. Sending and Gmail drafts are not implemented.
+Status is always `DOCUMENTS_READY_FOR_REVIEW`. Unchanged inputs (approval, CV, profile, personal data, letter template,
+supporting documents) are never generated twice; a re-approval creates the next version.
 
-## Local Claude worker (Step 9.4, real generation disabled until 9.5)
+Delivery channel = the reviewer's approved choice, never inferred from an address. Workflow 09 merges the employer
+verification (`local-files/jobs/employer-verification.json`) into each job; Workflow 10 shows Verification Status, Available
+Channels, Verified Application Email, Official Vacancy URL and **Attachment Requirements** in the Review Queue. With one
+verified channel it is used; with EMAIL and PORTAL the reviewer fills **Selected Channel**. Workflows 10/11 write the
+channel, the verified recipient and the attachment facts into `application_method` / `application_email`, so both
+fingerprints bind them (`deliveryChannel()` and `approvedRequirements()` in `scripts/approval-contract.mjs`):
+- **EMAIL** (`E-Mail to the verified employer address (verification …)`): letter, attachments and `email.txt|html`.
+- **PORTAL** (`Employer portal (verification …)`, or an approved legacy posting route without an address, such as
+  the Betzold application): letter and attachments only, uploaded by a human. No email files.
+- Anything else (no selection yet, an address without a verified e-mail route) is rejected.
+
+Verified attachment requirements (`| attachments: certificates, cover_letter, cv | rules: combined_supporting_pdf`):
+supporting documents (e.g. `certificates`, `references`) come only from human-approved files listed in
+`local-files/documents/approved.json`:
+
+```json
+{ "schema": "approved-documents/v1",
+  "documents": { "certificates": { "file": "zeugnisse.pdf", "sha256": "<sha256sum of the file>", "status": "approved" } } }
+```
+
+A required document that is missing, not `approved`, not a PDF or changed since approval blocks the job at `check` and
+`render`; so does an unsupported rule (`single_pdf`, `max_size`, `max_files`: prepare those by hand). `combined_supporting_pdf`
+→ one `cv-and-documents.pdf` (`pdfunite`, poppler); otherwise `cv.pdf` + `<type>.pdf`. `metadata.json` lists
+`delivery_channel`, ordered `attachments` and `supporting_documents`; Workflows 12–14 deliver exactly those files.
+
+## n8n workflows (09–14)
+
+The live n8n instance is the reference; nothing here writes to it. Code-node sources and a sanitized skeleton
+(no credential ids, no spreadsheet id) per workflow live in `n8n/workflow-NN/`.
+
+```bash
+docker exec ai-job-agent-n8n n8n export:workflow --all --separate --pretty --output=/files/n8n/live-$(date +%Y%m%d)/
+# rename the six files to 09.json … 14.json, then:
+node scripts/n8n-sync.mjs extract      # live -> n8n/workflow-NN/*.js + workflow.json (review the git diff)
+node scripts/n8n-sync.mjs build        # live export + repo code -> local-files/n8n/import/NN.json (private, importable)
+node scripts/n8n-workflows.test.mjs    # static safety, helper copies, WF12-14 self-tests
+node scripts/wf11.test.mjs             # WF09 -> WF10 -> WF11 -> worker -> WF12, EMAIL and PORTAL, fictional
+```
+
+| WF | Role |
+|---|---|
+| 09 | Review queues from discovery, duplicates (08), matching (07) and employer verification |
+| 10 | Review Queue sheet sync, approval rules, channel selection, attachment requirements |
+| 11 | Exports valid approvals to the Claude Worker inbox (approval contract v2) |
+| 12 | Validates generated documents, routes EMAIL / PORTAL, writes the delivery ledger |
+| 13 | Gmail **drafts** for EMAIL applications only (never sends) |
+| 14 | Document Review tab: final human document approval (`document-approval.json`) |
+
+Shared helpers are copied into several Code nodes (n8n cannot import); `n8n-workflows.test.mjs` fails when copies differ.
+Raw exports and import files stay in `local-files/n8n/` (git-ignored). Nothing in this repository sends email.
+
+## Local Claude worker (real generation disabled except the one-shot mode)
 
 `scripts/claude-worker.mjs` runs `/prepare-applications` through the installed Claude Code CLI (`claude -p`, your
 claude.ai subscription; no API key, no extra billing) for one batch at a time. It's a file queue on the host:
@@ -137,7 +186,7 @@ local-files/worker/failed/<batch_id>.json    + .report.json
 
 Batch: `{"schema":"worker-batch/v1","batch_id":"<[A-Za-z0-9_-]{1,64}, = file name>","submitted_at":"...","queue":{approved-jobs/v1, max 5 jobs}}`.
 Report `status`: `completed`, `nothing_to_do` (unchanged inputs), `partial`, `failed`, `rejected`, `error`;
-per job `documents_ready` (with `dir`, `version`), `already_generated`, `rejected` (reasons), `not_generated`.
+per job `documents_ready` (with `dir`, `version`, `delivery_channel`, `attachments`), `already_generated`, `rejected` (reasons), `not_generated`.
 `retryable: true` (timeout, subscription limit) means resubmit later under a new `batch_id`.
 
 Safety: fixed CLI path and argument array, `--permission-mode dontAsk`, tools limited to `application-docs.mjs
@@ -151,7 +200,6 @@ node scripts/claude-worker.test.mjs                         # mocked CLI, fictio
 WORKER_E2E=1 node scripts/claude-worker.test.mjs            # plus one fictional batch through the real CLI (~35 s)
 ```
 
-systemd example (not enabled): `scripts/claude-worker.service`. n8n integration (later): Workflow 10 exports approved
-rows as a batch file into the shared `local-files/worker/inbox/`, then polls `completed/` and `failed/` for
-`<batch_id>.report.json` and writes the per-job results back to the Sheet. Step 9.5 must reconcile Workflow 10's
-approval fingerprint with `application-docs.mjs` before `REAL_GENERATION_ENABLED` is switched on.
+systemd example (not enabled): `scripts/claude-worker.service`. Workflow 11 writes approved rows as batch files into
+`local-files/worker/inbox/` (approval contract v2, section 7). Both channels go through the same worker; the gate
+(`application-docs.mjs check|render`) decides per job. `REAL_GENERATION_ENABLED` stays false.

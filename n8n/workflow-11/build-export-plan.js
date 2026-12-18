@@ -1,3 +1,117 @@
+// Approval contract v2 helpers for Workflow 11 Code nodes (n8n cannot import scripts/approval-contract.mjs).
+// sha256/clean/reviewFingerprint/isReviewable/needsAck are copied from n8n/workflow-10/build-sync-plan.js;
+// scripts/approval-contract.test.mjs pins them and approvalFingerprint to examples/applications/approval-vectors.json.
+const REVIEW_QUEUES = ['READY_FOR_APPROVAL', 'HIGH_PRIORITY_REVIEW', 'STANDARD_REVIEW'];
+const OK_HISTORY = ['', 'Ready - awaiting approval'];
+const OK_DUP = ['NEW', 'EXISTING_UNSENT'];
+const ACK = /^ACKNOWLEDGED:\s*\S.{9,}/;
+const ISO_UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z$/;
+const APP_ID = /^APP-[A-Z0-9]{4,}$/;
+const APPROVED_VIA = 'review-queue-sheet';
+
+// Compact SHA-256 (pure JS, UTF-8)
+function sha256(str) {
+  const K = [], H = [];
+  let p = 0;
+  for (let n = 2; p < 64; n++) {
+    let prime = true;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+    if (!prime) continue;
+    if (p < 8) H[p] = (Math.pow(n, 1 / 2) * 4294967296) | 0;
+    K[p++] = (Math.pow(n, 1 / 3) * 4294967296) | 0;
+  }
+  const bytes = Array.from(unescape(encodeURIComponent(str)), c => c.charCodeAt(0));
+  const bitLen = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--) bytes.push(i >= 4 ? 0 : (bitLen >>> (i * 8)) & 255);
+  const r = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let o = 0; o < bytes.length; o += 64) {
+    const w = [];
+    for (let i = 0; i < 16; i++) w[i] = (bytes[o + 4 * i] << 24) | (bytes[o + 4 * i + 1] << 16) | (bytes[o + 4 * i + 2] << 8) | bytes[o + 4 * i + 3];
+    for (let i = 16; i < 64; i++) {
+      const s0 = r(w[i - 15], 7) ^ r(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = r(w[i - 2], 17) ^ r(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((v, i) => { H[i] = (H[i] + v) | 0; });
+  }
+  return H.map(v => (v >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+// Untrusted job text: strip control chars, cap length. Written with RAW cell format
+// into plain-text columns, so values starting with = + - @ are stored as text, never formulas.
+function clean(v, max = 1500) {
+  if (v === null || v === undefined) return '';
+  const s = Array.isArray(v) ? v.map(x => clean(x, max)).filter(Boolean).join('\n') : String(v);
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
+}
+
+// Must equal reviewFingerprint() in scripts/approval-contract.mjs (pinned by approval-vectors.json).
+function reviewFingerprint(job, cvSha, profileId, hash = sha256) {
+  const material = {
+    v: 2, id: clean(job.application_id), job_id: clean(job.job_id), company: clean(job.company), title: clean(job.title),
+    location: clean(job.location), url: clean(job.job_url), email: clean(job.application_email), method: clean(job.application_method),
+    queue: clean(job.queue), profile: profileId, cv: cvSha, decision: clean(job.matching_decision), category: clean(job.match_category),
+    missing: (job.missing_mandatory_qualifications || []).map(x => clean(x)).sort(),
+    description: hash(String(job.description ?? '')), complete: job.description_complete === true
+  };
+  return 'fp2-' + hash(JSON.stringify(material)).slice(0, 24);
+}
+
+function isReviewable(job) {
+  const dup = String(job.duplicate_check || '').toUpperCase();
+  const dec = String(job.matching_decision || '').toUpperCase();
+  return REVIEW_QUEUES.includes(job.queue) && job.application_id &&
+    !/REJECT|ERROR/.test(dec) && OK_DUP.includes(dup) &&
+    OK_HISTORY.includes(String(job.historical_status || ''));
+}
+
+function needsAck(job) {
+  return job.queue !== 'READY_FOR_APPROVAL' || /MANUAL/i.test(String(job.matching_decision || ''));
+}
+
+// Must equal approvalFingerprint() in scripts/approval-contract.mjs.
+function approvalFingerprint(rec, hash = sha256) {
+  const a = rec.approval || {}, j = rec.job || {};
+  return hash(JSON.stringify(['approval/v2', rec.application_id ?? null, rec.job_id ?? null, rec.profile_id ?? null,
+    a.cv_sha256 ?? null, a.review_fingerprint ?? null, a.approved_via ?? null, a.approved_at ?? null,
+    rec.manual_review ?? null, rec.manual_review_ack ?? null, rec.duplicate_status ?? null,
+    j.company ?? null, j.title ?? null, j.job_url ?? null, j.application_email ?? null, hash(String(j.description ?? ''))]));
+}
+
+// Delivery channel helpers (Step 10H), identical in Workflows 10 and 11. The chosen channel, the recipient and the attachment
+// requirements are written into application_email / application_method of the approved record, so the unchanged v2 review and
+// approval fingerprints (and the Claude Worker contract) cover them. No verified route = the original posting route, unchanged.
+function channelMethod(ch, v) {
+  const a = v.attachments || {}, facts = sha256(JSON.stringify([v.vacancy_url, v.fact_email, v.fact_channels, a])).slice(0, 12);
+  return (ch === 'EMAIL' ? 'E-Mail to the verified employer address' : ch === 'PORTAL' ? 'Employer portal' : 'Channel selection required') +
+    ' (verification ' + facts + ') | attachments: ' + ((a.documents || []).join(', ') || 'none stated') + ' | rules: ' + ((a.grouping || []).join(', ') || 'none');
+}
+function resolveDelivery(job, row, cvSha, profileId) {
+  const v = job.verification || { channels: [], fact_channels: [] }, r = row || {};
+  const sel = String(r['Selected Channel'] || '').trim().toUpperCase();
+  const fpOf = j => reviewFingerprint(j, cvSha, profileId), legacy = fpOf(job);
+  const posting = error => ({ channel: 'POSTING', job, fp: legacy, accept: [legacy], error });
+  // An approval confirmed before channel selection existed keeps its approved posting route until the reviewer selects a channel.
+  if (!sel && r['Human Decision'] === 'Approve' && ISO_UTC.test(String(r['Decision Date'] || '')) && r['Review Fingerprint'] === legacy && !job.application_email) return posting(null);
+  if (!v.fact_channels.length) return posting(sel === 'EMAIL' ? 'EMAIL is not available: no verified application e-mail' : sel && sel !== 'PORTAL' ? 'Selected Channel must be EMAIL or PORTAL'
+    : job.application_email ? 'the e-mail address of the posting is not verified' : null);
+  const eff = ch => Object.assign({}, job, { application_email: ch === 'PORTAL' ? null : v.fact_email, application_method: channelMethod(ch, v) });
+  let channel = 'SELECT', error = null;
+  if (sel && !['EMAIL', 'PORTAL'].includes(sel)) error = 'Selected Channel must be EMAIL or PORTAL';
+  else if (sel) { channel = sel; if (!v.channels.includes(sel)) error = sel + ' is not available' + (v.detail ? ': ' + v.detail : ''); }
+  else if (v.channels.length === 1) channel = v.channels[0];
+  else error = v.channels.length ? 'choose EMAIL or PORTAL in Selected Channel' : v.detail || 'no usable channel';
+  return { channel, job: eff(channel), fp: fpOf(eff(channel)), accept: ['SELECT', 'EMAIL', 'PORTAL'].map(ch => fpOf(eff(ch))), error };
+}
+
 // Build Export Plan (Workflow 11): decides which Review Queue approvals may be exported to the Claude Worker.
 // Prepended at build time: contract-lib.js. Spec: docs/approval-contract.md sections 4, 5 and 7. Never approves anything.
 // Inputs: Configuration, fresh Workflow 09 summary, fresh CV hash, fresh sheet read, and the batch files already in the
@@ -46,12 +160,13 @@ for (const b of batchesOf('Read Claimed Batches', 'Parse Claimed Batches').conca
 }
 
 function evaluate(id, row) {
-  const r = [], job = fresh.get(id);
+  const r = [], base = fresh.get(id);
   if (!APP_ID.test(id)) r.push('invalid application_id');
   if (row['Human Decision'] !== 'Approve') r.push('Human Decision is ' + (row['Human Decision'] || 'empty'));
-  if (!job) return r.concat('not in the latest Workflow 09 review queues (stale, unavailable, excluded or analysis error)');
-  if (!isReviewable(job)) r.push('duplicate, history or matching status not exportable');
-  const fp = reviewFingerprint(job, cvSha, P.id);
+  if (!base) return r.concat('not in the latest Workflow 09 review queues (stale, unavailable, excluded or analysis error)');
+  if (!isReviewable(base)) r.push('duplicate, history or matching status not exportable');
+  const del = resolveDelivery(base, row, cvSha, P.id), job = del.job, fp = del.fp; // job = facts with the approved channel and recipient
+  if (del.error) r.push('delivery channel: ' + del.error);
   if (row['Review Fingerprint'] !== fp) r.push('review fingerprint differs: job facts, CV or profile changed since the review');
   const manual = needsAck(job), notes = String(row['User Notes'] || '').trim();
   if (manual && !(ACK.test(notes) && notes !== (audited.get(id) || {}).notes)) r.push('manual review not acknowledged for the current facts');
@@ -90,6 +205,11 @@ for (const [id, row] of live) {
   if (prior) revocations.push({ application_id: id, revoked_at: before(ev.approval.approved_at), reason: 'superseded by a newer approval' });
   exports.push(ev);
 }
-return [{ json: { captured_at: capturedAt, profile_id: P.id, exports, revocations, already_exported: already, rejected, incomplete_exports_in_inbox: incomplete, stats: {
+// Best opportunities first (Workflow 09 order: score band, then verified e-mail routes).
+const order = [...fresh.keys()];
+exports.sort((a, b) => order.indexOf(a.application_id) - order.indexOf(b.application_id));
+const selected = Object.fromEntries([...live].map(([id, r]) => [id, String(r['Selected Channel'] || '')]));
+const delivery = exports.map(e => ({ application_id: e.application_id, recipient: e.job.application_email, method: e.review.application_method }));
+return [{ json: { selected, delivery, captured_at: capturedAt, profile_id: P.id, exports, revocations, already_exported: already, rejected, incomplete_exports_in_inbox: incomplete, stats: {
   live_rows: live.size, fresh_reviewable_jobs: fresh.size, ledger_ids: ledger.size, not_approved: notApproved, rejected_approvals: rejected.length,
   exportable: exports.length, already_exported: already.length, revocations: revocations.length } } }];

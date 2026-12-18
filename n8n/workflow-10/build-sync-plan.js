@@ -12,7 +12,8 @@
 const COLS = ['Application ID', 'Company', 'Job Title', 'Location', 'Job URL', 'CV Profile', 'Match Score',
   'Priority', 'Matching Decision', 'Matched Skills', 'Missing Requirements', 'Review Reasons',
   'Application Method', 'Historical Status', 'Human Decision', 'User Notes', 'Last Analyzed',
-  'Decision Date', 'Preparation Status', 'Review Fingerprint'];
+  'Decision Date', 'Preparation Status', 'Review Fingerprint', 'Verification Status', 'Available Channels',
+  'Verified Application Email', 'Preferred Channel', 'Official Vacancy URL', 'Attachment Requirements', 'Selected Channel'];
 const REVIEW_QUEUES = ['READY_FOR_APPROVAL', 'HIGH_PRIORITY_REVIEW', 'STANDARD_REVIEW'];
 const DECISIONS = ['Pending', 'Approve', 'Skip', 'Block Company'];
 const OK_HISTORY = ['', 'Ready - awaiting approval'];
@@ -89,14 +90,41 @@ function needsAck(job) {
   return job.queue !== 'READY_FOR_APPROVAL' || /MANUAL/i.test(String(job.matching_decision || ''));
 }
 
-function prepStatus(decision, ackOk, manual) {
+function prepStatus(decision, ackOk, manual, channelError) {
   if (decision === 'Approve') {
     if (manual && !ackOk) return 'Approval incomplete - User Notes must start with "ACKNOWLEDGED: <reason>" written for the current facts (an acknowledgement from before a change does not count)';
+    if (channelError) return 'Approval incomplete - ' + channelError;
     return APPROVED;
   }
   if (decision === 'Skip') return 'Skipped by user';
   if (decision === 'Block Company') return 'Block requested - separate confirmation required before any Blocklist write';
-  return 'Awaiting human decision';
+  return 'Awaiting human decision' + (channelError ? ' - ' + channelError : '');
+}
+
+// Delivery channel helpers (Step 10H), identical in Workflows 10 and 11. The chosen channel, the recipient and the attachment
+// requirements are written into application_email / application_method of the approved record, so the unchanged v2 review and
+// approval fingerprints (and the Claude Worker contract) cover them. No verified route = the original posting route, unchanged.
+function channelMethod(ch, v) {
+  const a = v.attachments || {}, facts = sha256(JSON.stringify([v.vacancy_url, v.fact_email, v.fact_channels, a])).slice(0, 12);
+  return (ch === 'EMAIL' ? 'E-Mail to the verified employer address' : ch === 'PORTAL' ? 'Employer portal' : 'Channel selection required') +
+    ' (verification ' + facts + ') | attachments: ' + ((a.documents || []).join(', ') || 'none stated') + ' | rules: ' + ((a.grouping || []).join(', ') || 'none');
+}
+function resolveDelivery(job, row, cvSha, profileId) {
+  const v = job.verification || { channels: [], fact_channels: [] }, r = row || {};
+  const sel = String(r['Selected Channel'] || '').trim().toUpperCase();
+  const fpOf = j => reviewFingerprint(j, cvSha, profileId), legacy = fpOf(job);
+  const posting = error => ({ channel: 'POSTING', job, fp: legacy, accept: [legacy], error });
+  // An approval confirmed before channel selection existed keeps its approved posting route until the reviewer selects a channel.
+  if (!sel && r['Human Decision'] === 'Approve' && ISO_UTC.test(String(r['Decision Date'] || '')) && r['Review Fingerprint'] === legacy && !job.application_email) return posting(null);
+  if (!v.fact_channels.length) return posting(sel === 'EMAIL' ? 'EMAIL is not available: no verified application e-mail' : sel && sel !== 'PORTAL' ? 'Selected Channel must be EMAIL or PORTAL'
+    : job.application_email ? 'the e-mail address of the posting is not verified' : null);
+  const eff = ch => Object.assign({}, job, { application_email: ch === 'PORTAL' ? null : v.fact_email, application_method: channelMethod(ch, v) });
+  let channel = 'SELECT', error = null;
+  if (sel && !['EMAIL', 'PORTAL'].includes(sel)) error = 'Selected Channel must be EMAIL or PORTAL';
+  else if (sel) { channel = sel; if (!v.channels.includes(sel)) error = sel + ' is not available' + (v.detail ? ': ' + v.detail : ''); }
+  else if (v.channels.length === 1) channel = v.channels[0];
+  else error = v.channels.length ? 'choose EMAIL or PORTAL in Selected Channel' : v.detail || 'no usable channel';
+  return { channel, job: eff(channel), fp: fpOf(eff(channel)), accept: ['SELECT', 'EMAIL', 'PORTAL'].map(ch => fpOf(eff(ch))), error };
 }
 
 // Core merge. existing: sheet rows (objects keyed by COLS). Returns rows to upsert/append (partial rows for existing ids).
@@ -116,8 +144,8 @@ function plan(jobs, existing, ctx) {
     if (!isReviewable(job) || seen.has(job.application_id)) { stats.skippedInput++; continue; }
     seen.add(job.application_id);
     stats.reviewable++;
-    const fp = reviewFingerprint(job, cvSha, profileId);
     const old = live.get(job.application_id);
+    const del = resolveDelivery(job, old, cvSha, profileId), fp = del.fp, v = job.verification || { status: 'NOT CHECKED', channels: [] }, at = v.attachments;
     const manual = needsAck(job);
     const row = {
       'Application ID': clean(job.application_id, 100),
@@ -135,10 +163,16 @@ function plan(jobs, existing, ctx) {
       'Application Method': clean(job.application_method, 300),
       'Historical Status': clean(job.historical_status, 100),
       'Last Analyzed': now,
-      'Review Fingerprint': fp
+      'Review Fingerprint': fp,
+      'Verification Status': clean(v.status, 50) + (v.verified_on ? ' (' + v.verified_on + ')' : ''),
+      'Available Channels': clean((v.channels.join(' + ') || 'none verified') + (v.detail ? ' - ' + v.detail : ''), 300),
+      'Verified Application Email': clean(v.email, 300),
+      'Preferred Channel': clean(v.preferred_channel, 20),
+      'Official Vacancy URL': clean(v.vacancy_url, 2000),
+      'Attachment Requirements': at ? clean((at.documents.join(', ') || 'none stated') + (at.grouping.length ? ' | ' + at.grouping.join(', ') : '')) : ''
     };
     if (!old) {
-      Object.assign(row, { 'Human Decision': 'Pending', 'User Notes': '', 'Decision Date': '', 'Preparation Status': prepStatus('Pending', false, manual) });
+      Object.assign(row, { 'Human Decision': 'Pending', 'User Notes': '', 'Decision Date': '', 'Selected Channel': '', 'Preparation Status': prepStatus('Pending', false, manual, del.error) });
       stats.created++;
       out.push(row);
       continue;
@@ -146,7 +180,8 @@ function plan(jobs, existing, ctx) {
     stats.updated++;
     const decision = String(old['Human Decision'] || 'Pending');
     const notes = String(old['User Notes'] || '').trim();
-    const changed = old['Review Fingerprint'] !== fp; // includes a missing or legacy (v1) fingerprint
+    // Selecting a channel before the approval is confirmed is part of the decision, not a material change.
+    const changed = old['Review Fingerprint'] !== fp && (ISO_UTC.test(String(old['Decision Date'] || '')) || !del.accept.includes(old['Review Fingerprint'])); // includes a missing or legacy (v1) fingerprint
     if (changed && (decision === 'Approve' || ACK.test(notes))) {
       // Material change: keep the old decision and notes in an audit row; the old acknowledgement no longer counts.
       const audit = {};
@@ -164,11 +199,11 @@ function plan(jobs, existing, ctx) {
     } else {
       // Decision Date = when this sync first saw a complete approval; cleared whenever the row is not a complete approval.
       const ackOk = ACK.test(notes) && notes !== (audited.get(String(job.application_id)) || {}).notes;
-      const valid = decision === 'Approve' && (!manual || ackOk);
+      const valid = decision === 'Approve' && (!manual || ackOk) && !del.error;
       const oldDate = String(old['Decision Date'] || '');
       const date = valid ? (ISO_UTC.test(oldDate) ? oldDate : nowIso) : '';
       if (date !== oldDate) row['Decision Date'] = date;
-      row['Preparation Status'] = DECISIONS.includes(decision) ? prepStatus(decision, ackOk, manual) : 'Invalid Human Decision - choose Pending, Approve, Skip or Block Company';
+      row['Preparation Status'] = DECISIONS.includes(decision) ? prepStatus(decision, ackOk, manual, del.error) : 'Invalid Human Decision - choose Pending, Approve, Skip or Block Company';
     }
     out.push(row);
   }

@@ -1,0 +1,882 @@
+{
+  "name": "12 - Gmail Draft & Portal Preparation",
+  "nodes": [
+    {
+      "id": "fc2bdf04-93fc-4328-8ad7-88ed9d348642",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        340
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d4a0fe4c-42ea-47d0-9210-0ca36be24803",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        340
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7e44355b-2700-48d7-831f-d2e55258d949",
+              "name": "dry_run",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "fe619d38-f18a-49c0-88f4-276b0acf38a9",
+              "name": "gmail_enabled",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "a828ff01-0f17-464d-8317-0b12eec81e39",
+              "name": "automatic_sending",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "60c31582-d6ef-40dc-9b9b-fe79f7eef461",
+              "name": "human_document_review_required",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "165b55d1-3430-40b0-b97e-0feee00cce41",
+              "name": "max_applications",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "3831c92c-b3fb-47ba-a7da-9b493ef02fe9",
+              "name": "worker_completed_dir",
+              "value": "/files/worker/completed",
+              "type": "string"
+            },
+            {
+              "id": "d4dc3cab-8b8c-4c98-a3f9-886798abe82f",
+              "name": "applications_dir",
+              "value": "/files/applications",
+              "type": "string"
+            },
+            {
+              "id": "a5f2415a-f52e-43d4-8d17-f11331cea4ca",
+              "name": "cvs_dir",
+              "value": "/files/cvs",
+              "type": "string"
+            },
+            {
+              "id": "1582d34c-cc1b-4436-93a6-8bb30ec5b9e9",
+              "name": "revoked_dir",
+              "value": "/files/queue/revoked",
+              "type": "string"
+            },
+            {
+              "id": "cda315d4-d767-42d9-912a-541bf7cfe7c0",
+              "name": "delivery_ledger_dir",
+              "value": "/files/delivery/prepared",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9b53e829-15f6-446b-96eb-283b33655c0a",
+      "name": "Read Worker Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        440,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.worker_completed_dir }}/*.json",
+        "options": {}
+      }
+    },
+    {
+      "id": "2c862411-18c4-4654-ba4c-a74e39d53325",
+      "name": "Load Worker Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-worker-files.js"
+      }
+    },
+    {
+      "id": "370718a2-ad26-451d-96ac-fee0c1e36cb3",
+      "name": "Read Application Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        880,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.applications_dir }}/*/*/*",
+        "options": {}
+      }
+    },
+    {
+      "id": "5a4550ce-37ec-4092-8199-f9da2ac9e22c",
+      "name": "Load Application Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-application-files.js"
+      }
+    },
+    {
+      "id": "c5ef3e1c-359e-40ae-accc-a45b689f6769",
+      "name": "Read CV Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.cvs_dir }}/*.pdf",
+        "options": {}
+      }
+    },
+    {
+      "id": "15fa595e-d257-4570-8937-94c7a8b405f7",
+      "name": "Load CV Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-cv-files.js"
+      }
+    },
+    {
+      "id": "9dbca2e4-b9fa-4407-945c-85aec626ba44",
+      "name": "Read Revocations",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.revoked_dir }}/*.json",
+        "options": {}
+      }
+    },
+    {
+      "id": "ee9c52bb-1f8a-4689-95f3-dccaed1be155",
+      "name": "Load Revocations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-revocations.js"
+      }
+    },
+    {
+      "id": "9ffcab21-bec0-4faf-9314-1c5f07051756",
+      "name": "Read Delivery Ledger",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        340
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.delivery_ledger_dir }}/*.json",
+        "options": {}
+      }
+    },
+    {
+      "id": "01cf2917-5206-4af4-b681-e857f308ada0",
+      "name": "Load Delivery Ledger",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        340
+      ],
+      "parameters": {
+        "jsCode": "@file:load-delivery-ledger.js"
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Review Queue"
+        },
+        "options": {}
+      },
+      "name": "Read Review Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2640,
+        340
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "23ad6bca-b7d9-4ff4-942c-f28688a5e89e",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Applications"
+        },
+        "options": {}
+      },
+      "name": "Read Applications",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2860,
+        340
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "a6e04a65-fee3-4fe3-b1fa-235f19d57a58",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Blocklist"
+        },
+        "options": {}
+      },
+      "name": "Read Blocklist",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3080,
+        340
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "0dceaea6-266b-42af-97b1-a86ef9df522d",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "107e6cf3-b8db-421a-b9ce-1cb562097360",
+      "name": "Synthetic Delivery Fixtures",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        760
+      ],
+      "parameters": {
+        "jsCode": "@file:synthetic-delivery-fixtures.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "7ead6921-2227-4057-aac4-f4cd7bf616e9",
+      "name": "Evaluate & Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        760
+      ],
+      "parameters": {
+        "jsCode": "@file:evaluate-route.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "f4955e95-f4c7-48a4-9829-fd482bd2d997",
+      "name": "Test Oracle",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        760
+      ],
+      "parameters": {
+        "jsCode": "@file:test-oracle.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "b24a4c99-4357-475e-aca7-d73574643ed7",
+      "name": "Dry Run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        760
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3303c32e-8855-4a82-b930-40220dcdc3ab",
+              "leftValue": "={{ $('Configuration').first().json.dry_run !== false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ea7f4d5b-5aa9-463c-b273-b873de48ab3d",
+      "name": "Ledger Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        760
+      ],
+      "parameters": {
+        "jsCode": "@file:ledger-files.js"
+      }
+    },
+    {
+      "id": "3e55f45c-8c15-4012-a3c1-d30051f309bd",
+      "name": "Anything To Write?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        760
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "60fa6691-1728-46e5-8261-26e2d5aa5be4",
+              "leftValue": "={{ $json.none !== true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ac14fffc-081f-4c45-bf80-f32e277ffa43",
+      "name": "Write Ledger Files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        760
+      ],
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "9913d8d9-707c-4971-bb55-eb53ce44e85b",
+      "name": "Final Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        760
+      ],
+      "parameters": {
+        "jsCode": "@file:final-summary.js"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "2003728e-dfcc-42ba-81a0-c81ba019cb11",
+      "name": "Note - Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -40
+      ],
+      "parameters": {
+        "content": "## 12 - Gmail Draft & Portal Preparation\nValidates the documents generated by the Claude Worker and decides how each approved application would be delivered: EMAIL_APPLICATION, PORTAL_APPLICATION or MANUAL_REVIEW (plus REJECTED / DUPLICATE).\n- Manual trigger only. **dry_run = true**, gmail_enabled = false, automatic_sending = false.\n- No Gmail node, no drafts, no sending, no form submission, no Sheets writes. Approve = prepare only.\n- E-mail recipients come only from the approved record (original posting). Never guessed, never taken from notes or web search.",
+        "width": 1180,
+        "height": 220,
+        "color": 5
+      }
+    },
+    {
+      "id": "7bb8aca3-13f9-443e-853a-243465d5d4d5",
+      "name": "Note - Document Approval",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1160,
+        -40
+      ],
+      "parameters": {
+        "content": "### Final human document review\nAfter reading the PDFs, the user adds **document-approval.json** to the version folder:\n{ \"application_id\": \"APP-…\", \"version\": \"v1\", \"decision\": \"APPROVED\", \"reviewed_at\": \"<UTC ISO>\", \"documents_sha256\": { \"cover-letter.pdf\": \"…\", \"cv.pdf\": \"…\", \"email.txt\": \"…\", \"email.html\": \"…\" } }\nThe hashes bind the approval to the exact files: any change makes it INVALID.\nThe file alone is not enough: the current Document Review row (Workflow 14) must still be Approve with the same version and Decision Date.",
+        "width": 1100,
+        "height": 220,
+        "color": 2
+      }
+    },
+    {
+      "id": "49b99a64-88cd-4cbd-85d2-517b632343bd",
+      "name": "Note - Inputs",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        200
+      ],
+      "parameters": {
+        "content": "### 1. Inputs (read-only)\nCompleted worker reports + batches, document folders (SHA-256 of every file), current CV files, revocations, delivery ledger, Review Queue, Applications, Blocklist, Document Review (Workflow 14).",
+        "width": 3620,
+        "height": 320,
+        "color": 4
+      }
+    },
+    {
+      "id": "5ebf70eb-f32c-43e8-af4b-2c24d2f6a3b8",
+      "name": "Note - Evaluate",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        620
+      ],
+      "parameters": {
+        "content": "### 2. Validate, route, test\nDocuments and hashes, worker validation, approval and CV fingerprints, revocations, current Review Queue decision, Applications status, Blocklist, delivery route. Synthetic fixtures run through the same rules; expected outcomes live only in Test Oracle.",
+        "width": 740,
+        "height": 320,
+        "color": 6
+      }
+    },
+    {
+      "id": "c46d365f-57ab-4035-ab88-479e755e5fd7",
+      "name": "Note - Ledger",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        680,
+        620
+      ],
+      "parameters": {
+        "content": "### 3. Ledger (only when dry_run = false)\nWrites /files/delivery/prepared/<id>-<version>.json for delivery-ready records, so a version is never prepared twice. No drafts, no sending.",
+        "width": 980,
+        "height": 320,
+        "color": 3
+      }
+    },
+    {
+      "id": "f31fbd9d-d117-4ea7-a7ff-c93a9aa64ad2",
+      "name": "Note - Summary",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        620
+      ],
+      "parameters": {
+        "content": "### 4. Final Summary\nCounts, routes, document review status and the reasons for every decision.",
+        "width": 300,
+        "height": 320,
+        "color": 7
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Document Review"
+        },
+        "options": {}
+      },
+      "name": "Read Document Review",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3300,
+        340
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "1f0cef5e-1fda-4b61-bc56-b688dbc89458",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Read Worker Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Worker Files": {
+      "main": [
+        [
+          {
+            "node": "Load Worker Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Worker Files": {
+      "main": [
+        [
+          {
+            "node": "Read Application Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Application Files": {
+      "main": [
+        [
+          {
+            "node": "Load Application Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Application Files": {
+      "main": [
+        [
+          {
+            "node": "Read CV Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CV Files": {
+      "main": [
+        [
+          {
+            "node": "Load CV Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load CV Files": {
+      "main": [
+        [
+          {
+            "node": "Read Revocations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Revocations": {
+      "main": [
+        [
+          {
+            "node": "Load Revocations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Revocations": {
+      "main": [
+        [
+          {
+            "node": "Read Delivery Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Delivery Ledger": {
+      "main": [
+        [
+          {
+            "node": "Load Delivery Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Delivery Ledger": {
+      "main": [
+        [
+          {
+            "node": "Read Review Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Review Queue": {
+      "main": [
+        [
+          {
+            "node": "Read Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Applications": {
+      "main": [
+        [
+          {
+            "node": "Read Blocklist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Blocklist": {
+      "main": [
+        [
+          {
+            "node": "Read Document Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Synthetic Delivery Fixtures": {
+      "main": [
+        [
+          {
+            "node": "Evaluate & Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate & Route": {
+      "main": [
+        [
+          {
+            "node": "Test Oracle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Oracle": {
+      "main": [
+        [
+          {
+            "node": "Dry Run?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dry Run?": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ledger Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ledger Files": {
+      "main": [
+        [
+          {
+            "node": "Anything To Write?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Write?": {
+      "main": [
+        [
+          {
+            "node": "Write Ledger Files",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Ledger Files": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Document Review": {
+      "main": [
+        [
+          {
+            "node": "Synthetic Delivery Fixtures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false
+}

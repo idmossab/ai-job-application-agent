@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { reviewFingerprint, approvalFingerprint, sha256 } from './approval-contract.mjs';
+import { reviewFingerprint, approvalFingerprint, sha256, deliveryChannel, approvedRequirements } from './approval-contract.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = f => readFileSync(join(ROOT, 'n8n/workflow-10', f), 'utf8');
@@ -27,10 +27,18 @@ for (const v of vec.approval_fingerprint) {
   assert.equal(approvalFingerprint(v.record, wf.sha256), v.expected, 'Workflow 11 can use the pure-JS sha256');
 }
 for (const s of ['', 'abc', 'äöü 🚀', 'x'.repeat(1000)]) assert.equal(wf.sha256(s), sha256(s));
-// Workflow 11's copy (n8n/workflow-11/contract-lib.js) reproduces both fingerprints too.
-const lib11 = node(readFileSync(join(ROOT, 'n8n/workflow-11/contract-lib.js'), 'utf8') + '\nreturn { reviewFingerprint, approvalFingerprint };', {});
+// Workflow 11's copy (the contract helpers at the top of its Code nodes) reproduces both fingerprints too.
+const [src11] = readFileSync(join(ROOT, 'n8n/workflow-11/build-export-plan.js'), 'utf8').split('// Build Export Plan (Workflow 11)');
+const lib11 = node(src11 + '\nreturn { reviewFingerprint, approvalFingerprint };', {});
 for (const v of vec.review_fingerprint) assert.equal(lib11.reviewFingerprint(v.job, v.cv_sha256, v.profile_id), v.expected, `workflow 11 ${v.name}`);
 for (const v of vec.approval_fingerprint) assert.equal(lib11.approvalFingerprint(v.record), v.expected, 'workflow 11 approval');
+// Delivery channel: only the approved Selected Channel (in application_method) decides; an address alone never makes EMAIL.
+for (const v of vec.delivery_channel) assert.equal(deliveryChannel(v.job), v.expected, v.name);
+for (const v of vec.approved_requirements) assert.deepEqual(approvedRequirements(v.method), v.expected);
+// Workflow 12 parses requirements with the same expression.
+const w12 = readFileSync(join(ROOT, 'n8n/workflow-12/evaluate-route.js'), 'utf8');
+const reqRe = String.raw`/\(verification [0-9a-f]{12}\) \| attachments: ([^|]+) \| rules: ([^|]+)$/`;
+assert.ok(w12.includes(reqRe) && approvedRequirements.toString().includes(reqRe), 'Workflow 12 and approval-contract.mjs parse requirements alike');
 
 // 2. Workflow 10 against a simulated sheet. upsert() mimics appendOrUpdate keyed on Application ID:
 // only the cells present in a row are written; unknown ids are appended.

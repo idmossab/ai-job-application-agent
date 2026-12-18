@@ -1,0 +1,821 @@
+{
+  "name": "11 - Approved Applications to Claude Worker",
+  "nodes": [
+    {
+      "id": "eabc9109-deff-4914-85b8-ad7934238640",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        340
+      ]
+    },
+    {
+      "id": "c60015ef-6672-4799-b8f3-13fc30b6c01f",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6e549c87-3ab0-4eb1-afc7-00d899612f97",
+              "name": "dry_run",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "19d304a1-44d2-4923-8f9c-9da561cc86e2",
+              "name": "worker_dir",
+              "value": "/files/worker",
+              "type": "string"
+            },
+            {
+              "id": "9a6e1dac-c570-48c6-9ccf-5a3e6e0688d8",
+              "name": "revoked_dir",
+              "value": "/files/queue/revoked",
+              "type": "string"
+            },
+            {
+              "id": "8ebbed10-167b-4ba8-a438-1b58e0fcab03",
+              "name": "max_batch",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "1f389834-09c0-4511-9717-8873a558e836",
+              "name": "max_age_days",
+              "value": 14,
+              "type": "number"
+            },
+            {
+              "id": "c3954609-3f94-4829-b018-09183db20a06",
+              "name": "captured_at",
+              "value": "={{ $now.toUTC().toISO({ suppressMilliseconds: true }) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        240,
+        340
+      ]
+    },
+    {
+      "id": "0dbe10cb-b85e-464c-9a80-97ce36e1e77a",
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "WORKFLOW_09",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "name": "Run Review Queue (Workflow 09)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        340
+      ]
+    },
+    {
+      "id": "7f9944a1-ea44-4daf-9a70-99926a66518a",
+      "parameters": {
+        "fileSelector": "={{ '/files/cvs/' + $json.profile.id + '.pdf' }}",
+        "options": {}
+      },
+      "name": "Read Approved CV",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "executeOnce": true,
+      "position": [
+        720,
+        340
+      ]
+    },
+    {
+      "id": "65e13052-0b1b-4997-868a-373f2f90a3d0",
+      "parameters": {
+        "binaryData": true,
+        "type": "SHA256",
+        "dataPropertyName": "cvSha256"
+      },
+      "name": "Hash CV (SHA-256)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        960,
+        340
+      ]
+    },
+    {
+      "id": "1d75c908-a3eb-4007-9c82-557df21b505e",
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Review Queue",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "name": "Read Review Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "position": [
+        1200,
+        340
+      ]
+    },
+    {
+      "id": "528daee1-3a64-451a-aeb9-8cd483005cd2",
+      "name": "Read Claimed Batches",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.worker_dir }}/{processing,completed}/*.json",
+        "options": {}
+      },
+      "position": [
+        1440,
+        340
+      ]
+    },
+    {
+      "id": "52552717-afe8-4e6e-b534-48ab401519c5",
+      "name": "Parse Claimed Batches",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "position": [
+        1680,
+        340
+      ]
+    },
+    {
+      "id": "088b5255-8518-4b00-8218-d87c2d7ca8eb",
+      "name": "Read Inbox Batches",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.worker_dir }}/inbox/*.json",
+        "options": {}
+      },
+      "position": [
+        1920,
+        340
+      ]
+    },
+    {
+      "id": "b24e32ee-d229-437c-9e67-0a9123ed9523",
+      "name": "Parse Inbox Batches",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "position": [
+        2160,
+        340
+      ]
+    },
+    {
+      "id": "eff1ee0b-3b2a-477c-90f1-b4acb7159984",
+      "name": "Read Ready Markers",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.worker_dir }}/inbox/*.ready",
+        "options": {}
+      },
+      "position": [
+        2400,
+        340
+      ]
+    },
+    {
+      "id": "42a86977-b260-4524-85cf-3169371818f8",
+      "name": "Build Export Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "@file:build-export-plan.js"
+      },
+      "position": [
+        2640,
+        340
+      ]
+    },
+    {
+      "id": "03398c0d-6835-4a9d-af6a-838f177f7e7d",
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Review Queue",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "name": "Re-read Review Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "position": [
+        0,
+        760
+      ]
+    },
+    {
+      "id": "ea6c70aa-0cf8-4183-9b68-e68a2322c126",
+      "name": "Guard Export",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "@file:guard-export.js"
+      },
+      "position": [
+        240,
+        760
+      ]
+    },
+    {
+      "id": "25b3408b-9311-49a4-962f-d4277e6fac89",
+      "name": "Dry Run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8048167e-ba7c-47ed-9eb7-c09e227812c7",
+              "leftValue": "={{ $('Configuration').first().json.dry_run !== false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        480,
+        760
+      ]
+    },
+    {
+      "id": "7abffed7-664f-47c9-aac0-aee3aac20e5e",
+      "name": "Stage 1 Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "@file:stage-1-files.js"
+      },
+      "position": [
+        720,
+        760
+      ]
+    },
+    {
+      "id": "3d4454a8-6c96-45eb-b5b7-abe43dda8e6b",
+      "name": "Anything To Write?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "04508c5a-5b30-4a09-be76-b2d9bd470593",
+              "leftValue": "={{ $json.none !== true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        960,
+        760
+      ]
+    },
+    {
+      "id": "54def633-e9c1-49bb-9885-b1232022c060",
+      "name": "Write Revocations & Batches",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "position": [
+        1200,
+        760
+      ]
+    },
+    {
+      "id": "3cded02d-1220-4a0d-98e1-2541493c0d73",
+      "name": "Stage 2 Ready Markers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "@file:stage-2-ready-markers.js"
+      },
+      "executeOnce": true,
+      "position": [
+        1440,
+        760
+      ]
+    },
+    {
+      "id": "a1bc8e00-207b-47aa-ac23-f2ee55aaa5b1",
+      "name": "Any Markers?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e109ce7b-e78d-49c5-b766-cfbf36e38cdc",
+              "leftValue": "={{ $json.none !== true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        1680,
+        760
+      ]
+    },
+    {
+      "id": "a8e36922-4b6c-4e0d-92ba-0bdeb048bcc5",
+      "name": "Write Ready Markers",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "position": [
+        1920,
+        760
+      ]
+    },
+    {
+      "id": "32c57d82-3aa3-4055-b478-dabc80f8a4cd",
+      "name": "Final Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "@file:final-summary.js"
+      },
+      "position": [
+        2160,
+        760
+      ]
+    },
+    {
+      "id": "e76d175a-bb83-4950-8fad-416e4d15b8c4",
+      "name": "Note - Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## 11 - Approved Applications to Claude Worker\nExports human-approved Review Queue rows to the local Claude Worker inbox (approval contract v2, docs/approval-contract.md).\n- Manual trigger only. **dry_run = true** by default: nothing is written until it is set to false in Configuration.\n- Never approves, never sends, no Gmail, no Sheets writes. Approve = prepare documents only.\n- The worker still decides generation (REAL_GENERATION_ENABLED) and re-checks every record.",
+        "width": 1100,
+        "height": 220,
+        "color": 5
+      },
+      "position": [
+        -60,
+        -40
+      ]
+    },
+    {
+      "id": "f45d0b7d-758d-4a63-a999-54a95f8f34ba",
+      "name": "Note - Fresh Inputs",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### 1. Fresh inputs\nWorkflow 09 (matching), CV hash, Review Queue (read only), export ledger: claimed batches + inbox batches with a .ready marker. Time is captured before the sheet read.",
+        "width": 2580,
+        "height": 320,
+        "color": 4
+      },
+      "position": [
+        -60,
+        200
+      ]
+    },
+    {
+      "id": "039e8b9d-634d-4eb6-bd81-36f81e14228c",
+      "name": "Note - Contract",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### 2. Contract checks\nRecompute review + approval fingerprints, ACK (not stale), 14-day expiry, job data, duplicates. Revocations for exported approvals that are no longer valid.",
+        "width": 260,
+        "height": 320,
+        "color": 6
+      },
+      "position": [
+        2580,
+        200
+      ]
+    },
+    {
+      "id": "9cdf7392-32b0-4e68-b20b-618ab51c61df",
+      "name": "Note - Recheck",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### 3. Recheck before export\nRe-read the sheet; drop approvals changed meanwhile; batches of max 5.",
+        "width": 460,
+        "height": 320,
+        "color": 6
+      },
+      "position": [
+        -60,
+        620
+      ]
+    },
+    {
+      "id": "5cb10094-6e4d-4aa5-a25f-d52bc9b0987c",
+      "name": "Note - Write",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### 4. Write (only when dry_run = false)\nStage 1: revocations + batch .json. Stage 2 (last): .ready = sha256 of each batch file.",
+        "width": 1720,
+        "height": 320,
+        "color": 3
+      },
+      "position": [
+        420,
+        620
+      ]
+    },
+    {
+      "id": "dc401096-6990-405b-81ec-0a268b99b403",
+      "name": "Note - Summary",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### 5. Final Summary\nWhat was (or would be) exported, revoked, skipped and why. No job text.",
+        "width": 300,
+        "height": 320,
+        "color": 7
+      },
+      "position": [
+        2140,
+        620
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Run Review Queue (Workflow 09)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Review Queue (Workflow 09)": {
+      "main": [
+        [
+          {
+            "node": "Read Approved CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Approved CV": {
+      "main": [
+        [
+          {
+            "node": "Hash CV (SHA-256)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash CV (SHA-256)": {
+      "main": [
+        [
+          {
+            "node": "Read Review Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Review Queue": {
+      "main": [
+        [
+          {
+            "node": "Read Claimed Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Claimed Batches": {
+      "main": [
+        [
+          {
+            "node": "Parse Claimed Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Claimed Batches": {
+      "main": [
+        [
+          {
+            "node": "Read Inbox Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Inbox Batches": {
+      "main": [
+        [
+          {
+            "node": "Parse Inbox Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Inbox Batches": {
+      "main": [
+        [
+          {
+            "node": "Read Ready Markers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Ready Markers": {
+      "main": [
+        [
+          {
+            "node": "Build Export Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Export Plan": {
+      "main": [
+        [
+          {
+            "node": "Re-read Review Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-read Review Queue": {
+      "main": [
+        [
+          {
+            "node": "Guard Export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard Export": {
+      "main": [
+        [
+          {
+            "node": "Dry Run?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dry Run?": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stage 1 Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage 1 Files": {
+      "main": [
+        [
+          {
+            "node": "Anything To Write?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Write?": {
+      "main": [
+        [
+          {
+            "node": "Write Revocations & Batches",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Revocations & Batches": {
+      "main": [
+        [
+          {
+            "node": "Stage 2 Ready Markers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage 2 Ready Markers": {
+      "main": [
+        [
+          {
+            "node": "Any Markers?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Markers?": {
+      "main": [
+        [
+          {
+            "node": "Write Ready Markers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Ready Markers": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

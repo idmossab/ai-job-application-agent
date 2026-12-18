@@ -201,7 +201,8 @@ export async function once({ fixture, simulateReal = false, oneShot = null } = {
         if (was) return { application_id: a.application_id, result: 'already_generated', version: was };
         if (!a.already_generated) return { application_id: a.application_id, result: 'not_generated' };
         const dir = join(p.out, a.application_id, a.already_generated), meta = JSON.parse(readFileSync(join(dir, 'metadata.json'), 'utf8'));
-        return { application_id: a.application_id, result: 'documents_ready', version: a.already_generated, dir, status: meta.status, review_items: meta.review_items };
+        return { application_id: a.application_id, result: 'documents_ready', version: a.already_generated, dir, status: meta.status, review_items: meta.review_items,
+          delivery_channel: meta.delivery_channel ?? null, attachments: meta.attachments ?? null };
       }),
     ];
     unlinkSync(queuePath);
