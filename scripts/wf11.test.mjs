@@ -87,9 +87,11 @@ try {
   const upsert = rs => { for (const r of rs) { const s = sheet.find(x => x['Application ID'] === r['Application ID']); s ? Object.assign(s, r) : sheet.push({ ...Object.fromEntries(COLS.map(c => [c, ''])), ...r }); } };
   const row = id => sheet.find(r => r['Application ID'] === id);
   const human = (id, d, n) => Object.assign(row(id), { 'Human Decision': d, ...(n !== undefined && { 'User Notes': n }) });
+  let cvItems = null; // multi-profile runs: one Crypto node item per CV file (default: the lone legacy hash of the demo CV)
+  const hashNode = () => cvItems || J({ cvSha256: cv });
   const wf10 = (summary, hook) => {
     clock += 60e3;
-    const snap = rows(), base = { 'Run Review Queue (Workflow 09)': J(summary), 'Hash CV (SHA-256)': J({ cvSha256: cv }) };
+    const snap = rows(), base = { 'Run Review Queue (Workflow 09)': J(summary), 'Hash CV (SHA-256)': hashNode() };
     const plan = run(code(w10, 'Build Sync Plan'), base, snap)[0].json;
     if (hook) hook();
     upsert(run(code(w10, 'Guard Resets'), { 'Build Sync Plan': J(plan) }, rows())[0].json.rows);
@@ -106,7 +108,7 @@ try {
     const cfg = { dry_run: dry, worker_dir: '/files/worker', revoked_dir: '/files/queue/revoked', max_batch: 5, max_age_days: 14, captured_at: iso(),
       auto_policy_enabled: auto, auto_policy_daily_limit: limit, policy_dir: '/files/queue/policy' };
     const claimed = filesIn(['processing', 'completed'], /\.json$/), inbox = filesIn(['inbox'], /\.json$/), markers = filesIn(['inbox'], /\.ready$/);
-    const n = { Configuration: J(cfg), 'Run Review Queue (Workflow 09)': J(summary), 'Hash CV (SHA-256)': J({ cvSha256: cv }), 'Read Review Queue': rows(),
+    const n = { Configuration: J(cfg), 'Run Review Queue (Workflow 09)': J(summary), 'Hash CV (SHA-256)': hashNode(), 'Read Review Queue': rows(),
       'Read Claimed Batches': readNode(claimed), 'Parse Claimed Batches': parseNode(claimed), 'Read Inbox Batches': readNode(inbox), 'Parse Inbox Batches': parseNode(inbox), 'Read Ready Markers': readNode(markers) };
     n['Build Export Plan'] = run(code(w11, 'Build Export Plan'), n);
     if (hook) hook();
@@ -356,13 +358,26 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
     const fsP = { id: 'demo-fs', status: 'approved', cv_hash_verified: true, simulate: 'none' };
     const s3 = wf09(two, m => [{ json: only(m, ['APP-PE0001'], profileOut) }, { json: only(m, ['APP-PF0001'], fsP) }]);
     assert.equal(q.call(null, 'APP-PF0001') && Object.values(s3.queues).flat().find(r => r.application_id === 'APP-PF0001').queue, 'READY_FOR_APPROVAL');
-    const hashes = [{ json: { cvSha256: 'a'.repeat(64) }, binary: { data: { fileName: 'demo-email.pdf' } } }, { json: { cvSha256: 'b'.repeat(64) }, binary: { data: { fileName: 'demo-fs.pdf' } } }];
-    const plan = run(code(w10, 'Build Sync Plan'), { 'Run Review Queue (Workflow 09)': J(s3), 'Hash CV (SHA-256)': hashes }, [])[0].json;
+    // Real Crypto node output (execution 227): the binary is dropped, the file name is in json.fileName.
+    const item = (f, c) => ({ json: { mimeType: 'application/pdf', fileName: f + '.pdf', fileExtension: 'pdf', cvSha256: c.repeat(64) } });
+    cvItems = [item('demo-fs', 'b'), item('demo-email', 'a')];
+    const plan = run(code(w10, 'Build Sync Plan'), { 'Run Review Queue (Workflow 09)': J(s3), 'Hash CV (SHA-256)': cvItems }, [])[0].json;
     const prof = id => plan.rows.find(r => r['Application ID'] === id)['CV Profile'];
     assert.equal(prof('APP-PE0001'), 'demo-email'); assert.equal(prof('APP-PF0001'), 'demo-fs');
-    const plan1 = run(code(w10, 'Build Sync Plan'), { 'Run Review Queue (Workflow 09)': J(s3), 'Hash CV (SHA-256)': hashes.slice(0, 1) }, [])[0].json;
+    const plan1 = run(code(w10, 'Build Sync Plan'), { 'Run Review Queue (Workflow 09)': J(s3), 'Hash CV (SHA-256)': cvItems.slice(1) }, [])[0].json;
     assert.deepEqual(plan1.rows.filter(r => !r['Application ID'].startsWith('AUDIT|')).map(r => r['Application ID']), ['APP-PE0001'], 'no CV hash: profile not synced');
     assert.equal(plan1.stats.unsyncedProfile, 1);
+    // Approve -> WF10 -> WF11: every record is exported with its own profile and CV hash.
+    wf10(s3); human('APP-PE0001', 'Approve'); human('APP-PF0001', 'Approve'); wf10(s3);
+    const both = wf11(s3), jobs = both.batches.flatMap(b => JSON.parse(readFileSync(join(W, 'inbox', b.batch_id + '.json'), 'utf8')).queue.jobs);
+    assert.deepEqual(jobs.map(j => [j.application_id, j.profile_id, j.approval.cv_sha256[0]]).sort(), [['APP-PE0001', 'demo-email', 'a'], ['APP-PF0001', 'demo-fs', 'b']]);
+    // Never bypassed: a missing or unverified CV blocks its own profile only; no usable CV stops both workflows.
+    const refused = (sum, re) => assert.match(wf11(sum, { dry: true }).rejected_approvals.find(r => r.application_id === 'APP-PF0001').reasons.join(), re);
+    refused({ ...s3, profiles: { ...s3.profiles, 'demo-fs': { ...fsP, cv_hash_verified: false } } }, /not approved and verified/);
+    refused({ ...s3, profiles: { ...s3.profiles, 'demo-fs': { ...fsP, status: 'draft' } } }, /not approved and verified/);
+    cvItems = [item('demo-email', 'a')]; refused(s3, /CV hash is invalid/);
+    cvItems = [item('other', 'a'), item('', 'b')];
+    assert.throws(() => wf10(s3), /sync stopped/); assert.throws(() => wf11(s3), /nothing exported/);
   }
 
   // Every generated version exists once; nothing outside the fixture was written.

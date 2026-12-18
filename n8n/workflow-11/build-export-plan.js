@@ -142,8 +142,8 @@ const P = summary.profile || {};
 // Step 13: each record uses the CV of its own profile (profile_id from Workflow 09). One hash item per CV file read;
 // a lone hash without a file name belongs to the legacy single profile.
 const profilesIn = summary.profiles && Object.keys(summary.profiles).length ? summary.profiles : summary.profile ? { [summary.profile.id]: summary.profile } : {};
-const hashItems = $('Hash CV (SHA-256)').all();
-const shaOf = Object.fromEntries(hashItems.map(it => { const b = Object.values(it.binary || {})[0]; const f = String(b && b.fileName || '').replace(/\.pdf$/, '');
+const hashItems = $('Hash CV (SHA-256)').all(); // the Crypto node drops the binary: the file name is only in json.fileName
+const shaOf = Object.fromEntries(hashItems.map(it => { const f = String(it.json.fileName || '').replace(/\.pdf$/, '');
   return [f || (hashItems.length === 1 && summary.profile ? summary.profile.id : ''), String(it.json.cvSha256 || '')]; }));
 const cvOk = pid => { const p = profilesIn[pid]; return !!p && p.status === 'approved' && p.cv_hash_verified === true && (p.simulate === undefined || p.simulate === 'none') && /^[a-z0-9-]+$/.test(pid) && /^[0-9a-f]{64}$/.test(shaOf[pid] || ''); };
 if (!Object.keys(profilesIn).some(pid => cvOk(pid) && profilesIn[pid].simulate === 'none'))
