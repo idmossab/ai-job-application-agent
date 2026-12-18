@@ -1,0 +1,66 @@
+# Employer verification (Step 10G)
+
+`scripts/employer-verification.mjs` checks a discovered job on the employer's own site and records how to apply.
+It is deterministic: no AI and no paid APIs. It is read-only towards jobs, approvals, n8n, Sheets and Gmail.
+
+```bash
+node scripts/employer-verification.mjs verify                       # all jobs in local-files/jobs/pilot-jobs-v2.json
+node scripts/employer-verification.mjs verify --only APP-XXXXXXXXXX # one job; merged into the existing result file
+node scripts/employer-verification.test.mjs                         # offline, fictional fixtures
+```
+
+Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only file written.
+
+## Pipeline
+
+1. **Seeds.** Employer links only. Aggregator hosts are dropped (`crawl.aggregator_hosts`).
+   - Optional `local-files/jobs/employer-links.json` (`{ "APP-..": ["https://.."] }`), maintained by a human.
+   - Links in the job description.
+   - The BA `allianzpartnerUrl` (`external: …`).
+   - URLs in the history row.
+   - The domain of an unverified history email. This is a site hint only; the vacancy must still match on that site.
+2. **Crawl.** Same site, or known ATS hosts. At most `max_pages_per_job` pages. Links are visited in this order:
+   1. title-matching links, including title/URL pairs from embedded Next.js/Nuxt JSON;
+   2. job-list links;
+   3. career links.
+3. **Fallback.** If the seeds give no vacancy, `confirmAtEmployer` from career-ops runs. It probes public ATS board APIs.
+4. **Match.** A page counts as the vacancy at one of two levels:
+   - `VERIFIED`: title similarity ≥ 0.85, the company name is on the page or its host, and ≥ 60 % of the posting's description words are on the page.
+   - `PROBABLE`: the same title and company checks, plus either ≥ 30 % of the description words or the city on the page. A human must confirm a `PROBABLE` page, and it never enters a queue.
+   - Title parts around `:`, ` - ` and `|` are also compared.
+5. **Extract** from the vacancy page, plus up to 2 linked "Bewerbungsprozess" pages on the same site (`scope: site`):
+   - **Emails.** Only addresses literally in the page text or a `mailto:` link. `[at]` and `(dot)` obfuscation is normalized.
+     Each address is classified by its own clause as one of APPLICATION, ENQUIRY, PRIVACY, REFUSED or OTHER.
+     Data inside scripts (embedded JSON) is never read for emails.
+   - **Portals.** Apply links, in-page apply buttons, forms on ATS hosts, and written instructions ("über unser Online-Bewerbungsformular").
+   - **Attachments.** Requested documents, certificate types, PDF grouping rules (separate cover letter, combined CV and supporting documents, single PDF, maximum size, maximum file count) and the exact instruction sentences.
+     Privacy and cookie text is ignored.
+6. **Route.** EMAIL, PORTAL, BOTH or UNKNOWN.
+   - `preferred_channel` is EMAIL whenever an application address is verified (email-first), but a human still approves before anything is sent.
+   - Statements that refuse email applications are stored as evidence: `email_refused_text` comes from the vacancy page, `posting_email_refused_text` from the posting text.
+
+## Record fields
+
+- `status`: VERIFIED, PROBABLE, NOT_FOUND, BLOCKED (robots.txt or 401/403/429) or UNREACHABLE.
+- `vacancy`: `{url, fetched_at, page_sha256, match}`.
+- `application_emails[].evidence[].text`: exact supporting sentences, capped at 600 characters.
+- `fetch_log`: every request, with its time and outcome.
+- `channel_guard`: history status, `already_applied` and `documents_prepared`. Already-applied jobs never enter a queue, so nothing is applied to twice through different channels.
+- `suggested_record_update`: a suggestion only. Approved records are never changed automatically.
+
+`summary.per_source` holds the email discovery rate by job source and by discovery path. `email_queue` and `portal_queue` hold verified jobs only, ranked by the existing relevance score. Matching standards are unchanged.
+
+## Safety
+
+- **robots.txt:** checked through career-ops `robotsAllows` and fail-closed: a robots.txt that can't be read or parsed means no fetch.
+- **Rate limiting:** at least 2 s per host, or the site's Crawl-delay if longer (capped at 30 s). A host is skipped after a refusal.
+- **Transport:** career-ops `_http.mjs`, which provides the IP guard and the body cap. Redirects are followed manually, at most 3 hops, and never to aggregators.
+- **Untrusted content:** page text is matched against fixed rules and stored as capped evidence. It is never executed and never followed as an instruction.
+- **Profiles:** nothing is specific to one profile. Rules live in `config/verification/rules.json`.
+
+## Known limits
+
+- **No JavaScript rendering:** pages that only render with JavaScript (single-page apps) can't be read.
+- **No guessing:** employers without any official link or ATS board are not guessed.
+- **ATS application forms:** these often carry no description text, so the match stays PROBABLE.
+- **Site key:** the two-label site key is wrong for `*.co.uk`-style domains.

@@ -106,6 +106,14 @@ node scripts/n8n-workflows.test.mjs                           # exported WF09/WF
 node scripts/wf11.test.mjs                                    # WF09 -> WF10 -> WF11 -> mocked worker, fictional (skips without exports)
 ```
 
+Employer verification (official vacancy page, EMAIL/PORTAL/BOTH route, attachment rules; read-only, robots.txt-respecting):
+see [docs/employer-verification.md](docs/employer-verification.md).
+
+```bash
+node scripts/employer-verification.mjs verify [--only <APP-ID>]  # writes local-files/jobs/employer-verification.json only
+node scripts/employer-verification.test.mjs                     # offline, fictional
+```
+
 Output: `local-files/applications/<APP-ID>/v<N>/` with `cover-letter.pdf|json`, `cv.pdf` (approved copy, hash-checked),
 `email.txt|html`, `metadata.json`, `validation.json`. Status is always `DOCUMENTS_READY_FOR_REVIEW`. Unchanged inputs
 (approval, CV, profile, personal data, letter template) are never generated twice; a re-approval creates the next version.
