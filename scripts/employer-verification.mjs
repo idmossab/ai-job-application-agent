@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { normTitle, city } from './discovery.mjs';
+import { normTitle, city, patientRobots } from './discovery.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CO = process.env.CAREER_OPS_DIR || join(process.env.HOME, 'Desktop/career-ops');
@@ -29,6 +29,7 @@ const R = {
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const EMAIL_ONLY = new RegExp(`^${EMAIL.source}$`);
 const CAP = 600;
+const FREEMAIL = /@(gmail|googlemail|gmx|web|outlook|hotmail|live|yahoo|t-online|freenet|icloud|aol|mail|posteo|proton(mail)?)\./i;
 const cap = (s, n = CAP) => String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
 export const pageText = (html) => htmlToText(String(html || ''), { cap: Infinity });
@@ -212,6 +213,10 @@ export function seedLinks(job, history = null, extra = []) {
   for (const u of String(job.description || '').match(URLS) || []) add(u, 'description_link');
   const ext = /^external:\s*(\S+)/.exec(job.application_method || '');
   if (ext) add(ext[1], 'external_apply_link');
+  if (isAts(job.job_url || '')) add(job.job_url, 'employer_posting');
+  for (const u of [job.employer_url, ...(job.employer_links || [])]) if (u) add(u, 'posting_employer_link');
+  // The domain of an address written in the posting hints at the employer's site only; the vacancy must still match there.
+  for (const m of String(job.description || '').matchAll(EMAIL)) if (!FREEMAIL.test(m[0])) add(`https://www.${m[0].split('@')[1]}/`, 'posting_email_domain');
   if (history) {
     for (const col of ['Company Website', 'Application Channel']) for (const u of String(history[col] || '').match(URLS) || []) add(u, 'history_link');
     // An unverified history email hints at the employer's domain only; the vacancy must still match on that site.
@@ -219,6 +224,13 @@ export function seedLinks(job, history = null, extra = []) {
   }
   // Career-looking links first: they reach the vacancy in fewer requests.
   return seeds.sort((a, b) => R.career.test(b.url) - R.career.test(a.url));
+}
+// Last resort: sites named exactly like the company (no e-mail address is ever derived from them). The page must name the company
+// and the vacancy must still match by title, company and text, as for every other link.
+export function companyDomains(name) {
+  const t = companyTokens(name).map((w) => w.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')).filter((w) => /^[a-z0-9]+$/.test(w));
+  if (!t.length || t.length > 4 || t.join('').length < 4) return [];
+  return [...new Set([t.join('-'), t.join('')])].flatMap((x) => [`https://www.${x}.de/`, `https://www.${x}.com/`]).slice(0, 4);
 }
 export function pageLinks(html, base) {
   const out = [];
@@ -317,6 +329,16 @@ export async function verifyJob(job, { fetchPage, confirm = null, sitemap = null
     rec.notes.push(`ats probe: ${c?.verdict}${c?.evidence ? ` (${cap(c.evidence, 200)})` : ''}`);
     if (c?.employerUrl && !isAggregator(c.employerUrl)) best = await crawl([{ url: c.employerUrl, source: 'ats_probe' }]);
   }
+  // Not after a refusal, and not when the employer's own site was already read.
+  const known = rec.fetch_log.some((f) => [401, 403, 429].includes(f.status) || /^robots_|anti_bot/.test(f.reason || '') || (f.ok && ctoks.some((w) => host(f.url).includes(w))));
+  if (!best && !known) for (const u of companyDomains(job.company)) {
+    if (sites.has(site(u))) continue;
+    const r = await fetchPage(u); log(u, r, 'http');
+    const t = r.ok ? pageText(r.html).toLowerCase() : '';
+    if (!ctoks.every((w) => t.includes(w)) || isAggregator(r.url || u)) continue;
+    best = await crawl([{ url: r.url || u, source: 'company_domain' }]);
+    break;
+  }
   if (!rec.seeds.length) { rec.notes.push('no official employer link available; nothing guessed'); return rec; }
   if (blockedHosts.size) rec.notes.push(`access restricted or disallowed: ${[...blockedHosts].join(', ')}`);
   const refused = rec.fetch_log.some((f) => [401, 403, 429].includes(f.status) || f.reason === 'robots_disallowed');
@@ -344,7 +366,9 @@ export async function verifyJob(job, { fetchPage, confirm = null, sitemap = null
   rec.other_emails = emails.filter((e) => e.type !== 'APPLICATION');
   // The recruitment platform's own domain is never the employer's.
   const platforms = new Set([...rec.seeds, ...rec.fetch_log].filter((x) => isAts(x.url)).map((x) => site(x.url)));
-  for (const e of rec.application_emails) { const d = site(`https://${e.address.split('@')[1]}`); e.domain_matches_employer = sites.has(d) && !platforms.has(d); }
+  // A domain known only from an e-mail address proves nothing unless it names the company or hosts the vacancy itself.
+  const hintOnly = (d) => { const x = rec.seeds.filter((q) => site(q.url) === d); return x.length > 0 && x.every((q) => /_email_domain$/.test(q.source)) && site(best.url) !== d && !ctoks.some((w) => d.includes(w)); };
+  for (const e of rec.application_emails) { const d = site(`https://${e.address.split('@')[1]}`); e.domain_matches_employer = sites.has(d) && !platforms.has(d) && !hintOnly(d); }
   rec.portals = portals;
   rec.attachments = extractAttachments(best.text);
   Object.assign(rec, classifyRoute(emails, portals, [...refusalText(best.text), ...rec.posting_email_refused_text]));
@@ -358,15 +382,17 @@ const rank = (m) => (m.level === 'VERIFIED' ? 2 : 1) + m.title_score + m.descrip
 // address domain must be an official employer site that answered in this run, reached from a stated link (not from an
 // e-mail domain) or naming the company. Staffing-agency postings, refusals and conflicts are never turned into EMAIL.
 const AGENCY = /personalvermittlung|personaldienstleist|arbeitnehmerüberlassung|zeitarbeit|für unseren kunden|im auftrag unseres kunden|for our client/i;
+const EMPLOYER_BOARDS = new Set(['greenjobs', 'goodjobs', 'omr', 'berlinstartupjobs']); // boards where the employer places the text itself
 export function postingRoute(job, rec, ctoks, now = () => new Date().toISOString()) {
-  const authoritative = job.source === 'arbeitsagentur' ? /^https:\/\/(www\.)?arbeitsagentur\.de\//.test(job.job_url || '') : isAts(job.job_url || '');
+  const authoritative = job.source === 'arbeitsagentur' ? /^https:\/\/(www\.)?arbeitsagentur\.de\//.test(job.job_url || '')
+    : isAts(job.job_url || '') || EMPLOYER_BOARDS.has(job.source);
   if (!authoritative || job.description_complete === false || job.agency === true || AGENCY.test(job.description || '')) return null;
   const emails = extractEmails(job.description).map((e) => ({ ...e, source_url: job.job_url, scope: 'posting' }));
   const apps = emails.filter((e) => e.type === 'APPLICATION');
   if (!apps.length) return null;
   const seedSrc = new Map(rec.seeds.map((x) => [site(x.url), x.source]));
   const official = new Set(rec.fetch_log.filter((f) => f.ok && seedSrc.has(site(f.url))).map((f) => site(f.url))
-    .filter((x) => seedSrc.get(x) !== 'history_email_domain' || ctoks.some((w) => x.includes(w))));
+    .filter((x) => !/_email_domain$/.test(seedSrc.get(x)) || ctoks.some((w) => x.includes(w))));
   for (const e of apps) e.domain_matches_employer = official.has(site(`https://${e.address.split('@')[1]}`));
   if (!apps.every((e) => e.domain_matches_employer)) { rec.notes.push('posting e-mail not on an official employer domain: not used'); return null; }
   const portals = extractPortals('', job.job_url, job.description);
@@ -415,16 +441,17 @@ async function liveDeps() {
   const { robotsAllows } = await import(join(CO, 'robots-check.mjs'));
   const { DEFAULT_USER_AGENT } = await import(join(CO, 'user-agent.mjs'));
   const ctx = makeHttpCtx();
+  const robots = patientRobots(robotsAllows, (ms) => sleep(ms, ctx));
   const last = new Map();
   // Every request (pages, sitemaps, browser renders, ATS board APIs): robots.txt first (fail-closed), then per-host pacing.
   async function gate(url) {
-    const rob = await robotsAllows(url);
+    const rob = await robots(url);
     if (!rob.allowed) return rob.code;
     const h = new URL(url).host;
     const gap = Math.max(RULES.crawl.min_delay_ms, Math.min(rob.crawlDelay || 0, RULES.crawl.max_crawl_delay_s) * 1000);
-    const wait = (last.get(h) || 0) + gap - Date.now();
-    if (wait > 0) await sleep(wait, ctx);
-    last.set(h, Date.now());
+    const at = Math.max(Date.now(), (last.get(h) || 0) + gap); // slot reserved before waiting: jobs run in parallel
+    last.set(h, at);
+    if (at > Date.now()) await sleep(at - Date.now(), ctx);
     return null;
   }
   async function fetchPage(url, hops = 0) {
@@ -460,8 +487,9 @@ async function liveDeps() {
     }
     return { urls, log };
   }
-  let browser = null;
-  async function render(url) {
+  let browser = null, turn = Promise.resolve();
+  const render = (url) => (turn = turn.then(() => renderOne(url))); // one browser page at a time
+  async function renderOne(url) {
     const denied = await gate(url);
     if (denied) return { ok: false, reason: denied };
     try {
@@ -516,14 +544,17 @@ async function main(argv) {
   const cacheDays = Number(process.env.VERIFY_CACHE_DAYS ?? 3), budgetMs = Number(process.env.VERIFY_BUDGET_MIN ?? 20) * 60000, t0 = Date.now();
   const old = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null;
   const cached = new Map(old?.rules_sha256 === rulesSha ? old.records.map((r) => [r.application_id, r]) : []);
-  const fresh = (job) => { const r = cached.get(job.application_id); return r && sameVacancy(r, job) && Date.now() - Date.parse(r.verified_at) < cacheDays * 864e5 ? r : null; };
+  const fresh = (job) => { const r = cached.get(job.application_id); return r && sameVacancy(r, job) && Date.now() - Date.parse(r.verified_at) < (r.status === 'NOT_FOUND' ? 7 : r.status === 'UNREACHABLE' ? 1 : cacheDays) * 864e5 ? r : null; }; // a site that was read and lacks the vacancy can wait; an outage cannot
   const deps = await liveDeps();
   const records = [];
   let reused = 0, skipped = 0;
   try {
-  for (const job of jobs) {
+  const todo = [...jobs.entries()];
+  await Promise.all(Array.from({ length: 6 }, async () => { // different employers in parallel; pacing per host stays in gate()
+  while (todo.length) {
+    const [at, job] = todo.shift();
     const c = fresh(job);
-    if (c) { records.push(deriveFacts(c)); reused++; continue; }
+    if (c) { records[at] = deriveFacts(c); reused++; continue; }
     if (Date.now() - t0 > budgetMs) { skipped++; continue; }
     const h = hist.get(job.application_id) || null;
     const r = await verifyJob(job, { ...deps, history: h, extraLinks: links[job.application_id] || [] });
@@ -532,13 +563,14 @@ async function main(argv) {
     // Suggestions only: approved records and discovery datasets are never changed here.
     const v = r.application_emails.map((e) => e.address);
     if (r.status === 'VERIFIED' && r.preferred_channel === 'EMAIL' && !v.includes(job.application_email)) r.suggested_record_update = { application_email: v[0], requires_human_approval: true };
-    records.push(r);
+    records[at] = r;
     console.log(`${r.application_id} ${r.status.padEnd(9)} ${r.route.padEnd(7)} ${(v.join(',') || '-').padEnd(24)} ${r.company}`);
   }
+  }));
   } finally { await deps.close(); }
   let prev = [];
   if (only && existsSync(out)) prev = JSON.parse(readFileSync(out, 'utf8')).records.filter((r) => !only.includes(r.application_id));
-  const all = [...prev, ...records];
+  const all = [...prev, ...records.filter(Boolean)];
   console.log(`cache: ${reused} reused, ${skipped} left unchecked (time budget)`);
   const doc = { generated_at: new Date().toISOString(), rules_sha256: rulesSha, jobs_file: jobsFile,
     untrusted_fields: ['evidence', 'text', 'page_title', 'notes'], automatic_sending: false, summary: summarize(all), records: all };

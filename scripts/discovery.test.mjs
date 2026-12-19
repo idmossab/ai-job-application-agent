@@ -31,6 +31,8 @@ const job = (company, desc, location = 'Berlin') => ({ company, title: 'Email Sp
 const D = 'Ihre Aufgaben: Versand von E-Mail-Kampagnen, Pflege der Empfängerlisten, Monitoring der Zustellbarkeit und Reporting an das Team';
 assert.equal(duplicateOf(p, job('X GmbH', D), job('X GmbH Süd', D))?.level, 'confirmed');
 assert.equal(duplicateOf(p, job('X GmbH', D), job('Y GmbH', 'Ganz andere Aufgaben im Vertrieb'))?.level, undefined);
+// Same company and text, other city and slightly other title: flagged for a human, never merged.
+assert.equal(duplicateOf(p, job('X GmbH', D), { ...job('X GmbH', D, 'Köln'), title: 'Email Specialist Development' })?.level, 'potential');
 // Step 13: CV selection between profiles; email marketing is never software experience and vice versa.
 {
   const { bestProfile } = await import('./discovery.mjs');
@@ -62,4 +64,14 @@ if (existsSync(file)) {
     if (d) dups.push(`${d.level} (${d.similarity}): ${jobs[i].application_id} ${jobs[i].company} <-> ${jobs[k].application_id} ${jobs[k].company} | ${jobs[i].title}`);
   }
   console.log(`\nbaseline: ${kept} kept, ${jobs.length - kept} excluded\nduplicates:\n${dups.join('\n') || 'none'}`);
+}
+// robots.txt: a temporary lookup failure is retried once per site; a refusal or an unknown host is not.
+{
+  const { patientRobots } = await import('./discovery.mjs');
+  const run = async (verdicts) => { let n = 0; const ask = patientRobots(async (u, { cache }) => { const o = new URL(u).origin; if (!cache.has(o)) cache.set(o, verdicts[Math.min(n++, verdicts.length - 1)]); return cache.get(o); }, async () => {});
+    const a = await ask('https://a.example/1'); await ask('https://a.example/2'); return [a.allowed, n]; };
+  const slow = { allowed: false, code: 'robots_timeout', reason: '' }, yes = { allowed: true, code: 'robots_allowed' };
+  assert.deepEqual(await run([slow, yes]), [true, 2]); assert.deepEqual(await run([slow, slow, yes]), [false, 2]);
+  assert.deepEqual(await run([{ allowed: false, code: 'robots_disallowed' }, yes]), [false, 1]);
+  assert.deepEqual(await run([{ allowed: false, code: 'robots_unresolvable', reason: 'did not resolve (ENOTFOUND)' }, yes]), [false, 1]);
 }

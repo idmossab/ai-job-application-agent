@@ -218,3 +218,30 @@ console.log('employer-verification card-link test: PASS');
   for (const k of ['job_id', 'company', 'title']) assert.ok(!sameVacancy(r, { ...r, [k]: 'changed' }), k);
   console.log('employer-verification platform/size/cache tests: PASS');
 }
+
+// 12. More ways to the employer's own site; an address is still only used on proof.
+{
+  const { companyDomains } = await import('./employer-verification.mjs');
+  assert.deepEqual(companyDomains('Müßig Schulbedarf GmbH'), ['https://www.muessig-schulbedarf.de/', 'https://www.muessig-schulbedarf.com/', 'https://www.muessigschulbedarf.de/', 'https://www.muessigschulbedarf.com/']);
+  assert.deepEqual(companyDomains('Amt für sehr lange Namen der Stadt Musterhausen'), []);
+  const src = (x) => Object.fromEntries(seedLinks({ ...job, description: 'kein Link', ...x }).map((s) => [s.url, s.source]));
+  assert.deepEqual(src({ employer_url: 'https://fiktiv-schulbedarf.de', employer_links: ['https://fiktiv.jobs.personio.de/job/1', 'https://www.goodjobs.eu/x'] }),
+    { 'https://fiktiv.jobs.personio.de/job/1': 'posting_employer_link', 'https://fiktiv-schulbedarf.de/': 'posting_employer_link' }, 'a job board is never an employer site');
+  assert.deepEqual(src({ description: 'Bewerbung an jobs@fiktiv-schulbedarf.de oder fiktiv@gmail.com' }), { 'https://www.fiktiv-schulbedarf.de/': 'posting_email_domain' });
+
+  // Vacancy on the employer's own ATS; the address of an unrelated firm (also named in the posting) stays unproven, the employer's is accepted.
+  const run = (addr) => { const url = 'https://fiktiv.jobs.personio.de/job/1', html = page({ h1: job.title, body: `<p>Fiktiv Schulbedarf GmbH</p><p>${DESC}</p><p>Bitte sende deine Bewerbung per E-Mail an ${addr}.</p>` });
+    return verifyJob({ ...job, source: 'personio', job_url: url, description: `${DESC} Bitte sende deine Bewerbung per E-Mail an ${addr}.` }, { now: seq, fetchPage: async (u) => (u === url ? { ok: true, status: 200, html, url } : { ok: true, status: 200, html: '<p>Startseite</p>', url: u }) }); };
+  const own = await run('jobs@fiktiv-schulbedarf.de'), foreign = await run('jobs@andere-firma.de');
+  assert.equal(own.status, 'VERIFIED'); assert.equal(own.application_emails[0].domain_matches_employer, true);
+  assert.equal(foreign.application_emails[0].domain_matches_employer, false, 'a domain known only from the address proves nothing');
+
+  // No link at all: the site named like the company is tried, and its vacancy must match; a namesake without the vacancy gives nothing.
+  const site = (html) => async (u) => (u === 'https://www.fiktiv-schulbedarf.de/' ? { ok: true, status: 200, url: u, html } : u === 'https://www.fiktiv-schulbedarf.de/jobs/e-mail-marketing-manager' && /jobs\/e-mail/.test(html)
+    ? { ok: true, status: 200, url: u, html: page({ h1: job.title, body: `<p>${DESC}</p><p>Bitte sende deine Bewerbung per E-Mail an bewerbung@fiktiv-schulbedarf.de.</p>` }) } : { ok: false, status: 404 });
+  const found = await verifyJob({ ...job, description: DESC }, { now: seq, fetchPage: site('<h1>Fiktiv Schulbedarf</h1><a href="/jobs/e-mail-marketing-manager">E-Mail-Marketing-Manager (m/w/d)</a>') });
+  assert.deepEqual([found.status, found.discovered_via, found.application_emails[0]?.address], ['VERIFIED', 'company_domain', 'bewerbung@fiktiv-schulbedarf.de']);
+  const namesake = await verifyJob({ ...job, description: DESC }, { now: seq, fetchPage: site('<h1>Fiktiv Schulbedarf</h1><p>Kontakt: bewerbung@fiktiv-schulbedarf.de</p>') });
+  assert.deepEqual([namesake.status, namesake.application_emails.length], ['NOT_FOUND', 0]);
+  console.log('employer-verification employer-site tests: PASS');
+}

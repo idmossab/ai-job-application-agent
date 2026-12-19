@@ -28,6 +28,8 @@ Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only
    1. title-matching links, including title/URL pairs from embedded Next.js/Nuxt JSON;
    2. job-list links;
    3. career links.
+   Further seeds: the posting itself when it is on an employer ATS, the employer website a job board states, links of merged duplicate
+   postings, and the domain of an e-mail address in the posting (a hint only: such a domain does not prove an address unless it names the company).
 3. **Fallback.** If the seeds give no vacancy, `confirmAtEmployer` from career-ops runs. It probes public ATS board APIs through the same robots.txt and pacing gate as every other request.
 4. **Match.** A page counts as the vacancy at one of two levels:
    - `VERIFIED`: title similarity ≥ 0.85, the company name is on the page or its host, and ≥ 60 % of the posting's description words are on the page.
@@ -67,7 +69,8 @@ Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only
 ## Known limits
 
 - **CAPTCHAs and anti-bot pages:** never solved or bypassed. The host is treated as access-restricted.
-- **No guessing:** employers without any official link or ATS board are not guessed.
+- **Company-named sites:** without any other link, `www.<company name>.de/.com` is tried. The page must name the company and the vacancy
+  must still match. E-mail addresses are never guessed. Nothing is tried after a refusal.
 - **ATS application forms:** these often carry no description text, so the match stays PROBABLE.
 - **Site key:** the two-label site key is wrong for `*.co.uk`-style domains.
 

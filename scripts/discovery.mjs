@@ -98,7 +98,20 @@ export function duplicateOf(prof, a, b) {
   const sim = similarity(prof, a.description, b.description);
   const d = prof.duplicates;
   if (sameCo && sameTitle && sim >= d.confirm_similarity) return { level: 'confirmed', similarity: +sim.toFixed(3) };
-  if ((sameCo && sameTitle) || (sameTitle && sim >= d.confirm_similarity) || (sameCo && sim >= d.potential_similarity && city(a.location) === city(b.location)))
+  if ((sameCo && sameTitle) || (sameTitle && sim >= d.confirm_similarity) || (sameCo && sim >= d.potential_similarity && (sim >= d.confirm_similarity || city(a.location) === city(b.location))))
     return { level: 'potential', similarity: +sim.toFixed(3) };
   return null;
+}
+
+// robots.txt verdicts with one retry after a temporary lookup failure (slow DNS). Refusals and unknown hosts are final.
+export function patientRobots(robotsAllows, wait) {
+  const cache = new Map(), retried = new Set();
+  return async (url) => {
+    const first = await robotsAllows(url, { cache });
+    if (!/^robots_(timeout|unresolvable|fetch_error)$/.test(first.code) || /ENOTFOUND/.test(first.reason || '')) return first;
+    await wait(5000);
+    const { origin } = new URL(url);
+    if (!retried.has(origin)) { retried.add(origin); cache.delete(origin); }
+    return robotsAllows(url, { cache });
+  };
 }

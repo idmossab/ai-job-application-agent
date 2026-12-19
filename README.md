@@ -214,7 +214,7 @@ Off until you enable it. Every day (systemd user timer, hourly 08:15–20:15, ca
 | Step | What | Reuses |
 |---|---|---|
 | services | Docker, Ollama, n8n, bridge, proxy; waits until ready | `start.sh --no-open` |
-| discovery | fresh German vacancies (Bundesagentur, Arbeitnow, Personio) | `scripts/job-pilot.mjs` |
+| discovery | fresh German vacancies (Bundesagentur, Arbeitnow, job boards, employer boards: [sources](docs/discovery-sources.md)) | `scripts/job-pilot.mjs` |
 | verification | official vacancy page, EMAIL / PORTAL route, attachment rules | `scripts/employer-verification.mjs verify` |
 | WF10 (runs WF09, 08, 07) | duplicates and blocklist, local Ollama matching, ranked queues (verified e-mail first), Review Queue sheet | n8n CLI |
 | WF11 | human approvals **and** the automatic policy → worker inbox | n8n CLI |
