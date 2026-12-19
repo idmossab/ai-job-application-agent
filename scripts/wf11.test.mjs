@@ -286,7 +286,11 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   assert.deepEqual(polIds(s), ['APP-POL0001'], JSON.stringify(s.stats.auto_policy)); // a language gap is advisory: still automatic
   assert.match(row('APP-POL0001')['Review Reasons'], /Language warning \(advisory, profile levels unchanged\): German C1 required, profile has B1/, 'visible in the sheet');
   const nq = Object.fromEntries(s.stats.auto_policy.not_qualified.map(x => [x.application_id, x.reasons.join('; ')]));
-  assert.match(nq['APP-POL0005'], /daily automatic limit/); assert.ok(!nq['APP-POL0002'] || /score 84/.test(nq['APP-POL0002']));
+  assert.match(nq['APP-POL0005'], /daily automatic limit/); assert.match(nq['APP-POL0002'], /score 84 is below 85/);
+  // Every undecided job reports why, early gate failures together with the policy blockers.
+  assert.match(nq['APP-POL0003'], /delivery channel: EMAIL is not available/); assert.match(nq['APP-POL0004'], /queue is .*; .*unresolved mandatory requirements/);
+  const seen = new Set([...Object.keys(nq), ...polIds(s)]);
+  for (const r of sheet.filter(r => /^APP-/.test(r['Application ID']) && ['', 'Pending'].includes(r['Human Decision'] || ''))) assert.ok(seen.has(r['Application ID']), r['Application ID'] + ' has reasons');
   for (const id of ['APP-POL0002', 'APP-POL0003', 'APP-POL0004']) assert.ok(!polIds(s).includes(id), id + ' stays in manual review');
   assert.ok(sheet.filter(r => /^APP-POL/.test(r['Application ID'])).every(r => r['Human Decision'] === 'Pending' && !r['Decision Date']), 'human columns untouched');
   const pf = readdirSync(join(LF, 'queue/policy')), pol = JSON.parse(readFileSync(join(LF, 'queue/policy', pf[0]), 'utf8'));

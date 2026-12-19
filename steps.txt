@@ -1,0 +1,20 @@
+stop :
+systemctl --user stop job-agent-daily.timer job-agent-daily.service
+start :
+cd ~/Desktop/ai-job-application-agent
+
+./start.sh &&
+node scripts/automation.mjs enable --confirm &&
+systemctl --user enable --now job-agent-daily.timer &&
+systemctl --user start --no-block job-agent-daily.service
+
+control :
+journalctl --user -u job-agent-daily.service -f
+
+stpo because cnx :
+systemctl --user disable --now job-agent-daily.timer
+systemctl --user stop job-agent-daily.service
+
+start cnx :
+systemctl --user enable --now job-agent-daily.timer
+systemctl --user start --no-block job-agent-daily.service

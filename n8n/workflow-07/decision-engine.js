@@ -114,8 +114,10 @@ return $input.all().map(item => {
     + (q.status === 'education' ? ' (education: human check)' : q.status === 'unrecognized' ? ' (not verifiable)' : q.status === 'partial' ? ' (partial)' : '')
     + (q.tools && q.tools.length ? ' (never assumed: ' + q.tools.join(', ') + ')' : ''));
   if (missingSkills.length && rules.missing_required_skill_action === 'manual_review') manual.push('Mandatory requirements not fully met: ' + missingSkills.join('; '));
+  // Nothing to check the CV against is not a match (the AI can miss a whole requirements section).
+  if (an.available && !required.length) manual.push('No checkable mandatory requirement extracted: match not verified');
   // Unsupported AI quotes only block when they could be a requirement; duties/preferred quotes are ignored (never credited).
-  const unsupported = an.unsupportedFacts || [], critical = unsupported.filter(f => !/^(responsibilities|preferred_)/.test(String(f.field)));
+  const unsupported = an.unsupportedFacts || [], critical = unsupported.filter(f => !/^(responsibilities|preferred_|required_languages)/.test(String(f.field)) && !(f.field === 'leadership_requirements' && !String(f.text || f.evidence || '').trim())); // languages are advisory; an empty leadership object states nothing
   if (critical.length) manual.push('AI requirement facts without supporting evidence: ' + critical.length);
   else if (unsupported.length) flags.push('AI duty/preferred facts without evidence ignored: ' + unsupported.length);
   // Items the AI called optional but the posting lists as required are evaluated as mandatory above; the move itself is a note.
@@ -158,7 +160,7 @@ return $input.all().map(item => {
   if (ambiguousCv.length) flags.push('CV evidence needs review (' + ambiguousCv.length + ' flag(s) from workflow 04)');
 
   // 8. Never approve on AI alone
-  const ruleConfirmed = (exp.status === 'mandatory_min' && exp.mandatoryMin <= maxYears) || exp.status === 'entry_level' || (exp.status === 'not_stated' && aiExp === null);
+  const ruleConfirmed = (exp.status === 'mandatory_min' && exp.mandatoryMin <= maxYears) || exp.status === 'entry_level' || (['not_stated', 'preferred_only'].includes(exp.status) && exp.preferredMin === null && aiExp === null);
   if (!reject.length && !manual.length && !ruleConfirmed) manual.push('Not confirmed by rule-based checks (AI alone cannot approve)');
 
   const decision = reject.length ? 'REJECT' : manual.length ? 'MANUAL REVIEW' : 'ELIGIBLE';

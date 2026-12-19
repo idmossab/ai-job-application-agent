@@ -176,6 +176,12 @@ try {
     rec('APP-PENDING', via(M('Channel selection required', 'cv', 'none'), null)),
     rec('APP-UNSUP', via(M(PO, 'cv', 'single_pdf'), null)),
   ], 'channels2.json'));
+  // Employer size limit: measured on the real PDFs at render time; a limit that could not be read blocks at check.
+  const sq = queue([rec('APP-SIZEOK', via(M(PO, 'cv', 'max_size_35000kb'), null)), rec('APP-SIZEBIG', via(M(PO, 'cv', 'max_size_1kb'), null)), rec('APP-SIZEUNK', via(M(PO, 'cv', 'max_size'), null))], 'size.json');
+  assert.match(reasons(run('check', '--queue', sq), 'APP-SIZEUNK'), /unsupported attachment rules: max_size/);
+  r = run('render', '--queue', sq, '--id', 'APP-SIZEOK', '--draft', draft, '--date', '2026-12-17'); assert.equal(r.code, 0, r.err + r.out);
+  r = run('render', '--queue', sq, '--id', 'APP-SIZEBIG', '--draft', draft, '--date', '2026-12-17');
+  assert.equal(r.code, 1); assert.match(r.err, /over the employer's limit of 1000 bytes/); assert.ok(!existsSync(join(OUT, 'APP-SIZEBIG/v1/metadata.json')), 'never a ready version');
   for (const id of ['APP-ADDRONLY', 'APP-BADADDR', 'APP-PORTALML', 'APP-PENDING']) assert.match(reasons(bad2, id), /no approved delivery channel/, id);
   assert.match(reasons(bad2, 'APP-UNSUP'), /unsupported attachment rules: single_pdf/);
   r = run('check', '--queue', cq);

@@ -67,7 +67,7 @@ function verifiedDelivery(j, ids, recs, now) {
   if (r.email_refused || list(r.email_refused_text).length || list(r.posting_email_refused_text).length) detail = 'e-mail refused by the employer';
   else if (list(r.conflicts).length || addr.size > 1 || (posting && addr.size && !addr.has(posting))) detail = 'conflicting e-mail information';
   else if (wantsEmail && addr.size === 1) {
-    if (apps.some(e => e.domain_matches_employer === true) && /^[^\s@<>()",;:]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test([...addr][0])) email = String(apps[0].address).trim();
+    if (apps.some(e => e.domain_matches_employer === true || e.trusted_platform === true) && /^[^\s@<>()",;:]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test([...addr][0])) email = String(apps[0].address).trim();
     else detail = 'e-mail address not verified';
   }
   const fact = [];
@@ -78,7 +78,7 @@ function verifiedDelivery(j, ids, recs, now) {
   const at = r.attachments || {}, names = x => [...new Set(list(x).map(v => String(v).toLowerCase().replace(/[^a-z0-9_]/g, '_')))].sort();
   return { status: 'VERIFIED', detail, channels, fact_channels: fact, email: channels.includes('EMAIL') ? email : null, fact_email: email,
     preferred_channel: channels.includes(r.preferred_channel) ? r.preferred_channel : channels[0] || null, vacancy_url: url,
-    attachments: { documents: names(at.documents), grouping: names(list(at.grouping).map(g => g && g.rule)) }, verified_on: new Date(r.verified_at).toISOString().slice(0, 10) };
+    attachments: { documents: names(at.documents), grouping: names(list(at.grouping).map(g => g && (g.rule === 'max_size' && Number.isInteger(g.max_kb) && g.max_kb > 0 ? 'max_size_' + g.max_kb + 'kb' : g.rule))) }, verified_on: new Date(r.verified_at).toISOString().slice(0, 10) };
 }
 // profileOk / techError: a value for all jobs, or a function of the job's CV profile id.
 function build(jobs, dups, toMatch, matches, profileOk, techError, recs = [], now = Date.now()) {

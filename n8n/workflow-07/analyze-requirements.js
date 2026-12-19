@@ -12,11 +12,14 @@ const ROLE = (M.profile_roles || {})[PID] || { label: 'Email Marketing', adjacen
 const lower = s => String(s ?? '').toLowerCase();
 // Expand coordinated German compounds: "E-Mail-/Newsletter-Marketing" -> "E-Mail-Marketing / Newsletter-Marketing"
 const expand = s => lower(s).replace(/([a-zäöüß]+(?:-[a-zäöüß]+)*)-\s*(\/|und|oder|bzw\.?|&)\s*([a-zäöüß]+(?:-[a-zäöüß]+)*)-([a-zäöüß]+)/g, '$1-$4 $2 $3-$4');
-const normSkill = s => expand(s).replace(/e-mail/g, 'email').replace(/[-_/()+,.:;*]/g, ' ').replace(/\s+/g, ' ').trim();
+const normSkill = s => expand(s).replace(/e-mail/g, 'email').replace(/[-_/()+,.:;*]/g, ' ').replace(/\s+/g, ' ').replace(/github copilot/g, 'copilot').trim(); // Copilot is an AI tool, not Git
 const esc = s => s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
 const hasAlias = (n, a) => (a.length <= 4 ? new RegExp('(^| )' + esc(a) + '($| )') : new RegExp('(^| )' + esc(a))).test(n);
 const conceptsOf = s => { const n = normSkill(s); return Object.entries(M.concepts).filter(([, al]) => al.some(a => hasAlias(n, a))).map(([c]) => c); };
 const toolsOf = s => { const n = normSkill(s); return rules.never_assume_skills.filter(t => hasAlias(n, normSkill(t))); };
+// Skills absent from the approved CV profile (matching_v2.profile_gaps, see gaps_not_in_cv): never covered by another skill of the same item, unless the item
+// offers alternatives or only asks for interest.
+const gapsOf = n => /(^| )(oder|or|interesse|interest|bereitschaft)( |$)/.test(n) ? [] : Object.entries((M.profile_gaps || {})[PID] || {}).filter(([, al]) => al.some(a => hasAlias(n, a))).map(([g]) => g);
 const langRx = Object.values(rules.language_aliases).flat().map(a => new RegExp('(?<![a-zäöüß])' + a));
 const canonLang = name => (Object.entries(rules.language_aliases).find(([, al]) => al.some(a => new RegExp('(?<![a-zäöüß])' + a).test(lower(name)))) || [name])[0];
 
@@ -65,7 +68,7 @@ function evalItem(q) {
   if (words <= M.language_item_max_words && langRx.some(r => r.test(n)) && /(kenntnis|sprach|level|niveau|fließend|fluent|spoken|written|wort und schrift|[abc][12])/.test(n)) return { text: q.text, status: 'language', credit: null };
   if (M.education_keywords.some(k => n.includes(k))) return evalEducation(q, n);
   const concepts = conceptsOf(q.text);
-  const tools = toolsOf(q.text);
+  const tools = [...toolsOf(q.text), ...gapsOf(n)];
   if (!concepts.length && !tools.length && /(berufserfahrung|erfahrung|experience)/.test(n)) return { text: q.text, status: 'experience', credit: null };
   if (!concepts.length && !tools.length) return { text: q.text, evidence: q.evidence, status: 'unrecognized', credit: 0 };
   const parts = [...concepts.map(creditOf), ...tools.map(() => 0)];

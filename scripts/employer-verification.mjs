@@ -47,6 +47,26 @@ const dice = (a, b) => {
   if (!A.length || !B.size) return 0;
   return (2 * A.filter((x) => B.has(x)).length) / (A.length + B.size);
 };
+// Employer names itself in the mail domain: the whole domain label is a run of words of the company name (scalian.de, dmg-mori.com).
+const GENERIC = /^(deutschland|germany|group|gruppe|holding|digital|services?|software|solutions?|systems?|consulting|media|marketing|personal|recruiting|jobs?|karriere|bewerbung|international|web|online)+$/;
+const namesEmployer = (company, address) => {
+  const label = site(`https://${String(address).split('@')[1]}`).split('.')[0].replace(/-/g, ''), w = String(company || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  return label.length >= 3 && !GENERIC.test(label) && w.some((_, i) => w.some((__, k) => k >= i && w.slice(i, k + 1).join('') === label));
+};
+const maxKb = (s) => { const m = rx(RULES.attachments.grouping.max_size).exec(s), n = m && /(\d+(?:[.,]\d+)?)\s*mb/i.exec(m[0]); return n ? Math.floor(Number(n[1].replace(',', '.')) * 1000) : null; };
+// Facts derived from a finished record, so cached records get them without a new crawl:
+// - trusted_platform: explicit application address on the VERIFIED vacancy page of a known recruitment platform (Personio, ...), whose
+//   own domain names the employer. Never set for addresses of the platform, of third parties, or from other pages.
+// - max_kb: the stated maximum attachment size.
+export function deriveFacts(rec) {
+  const v = rec.vacancy || {}, m = v.match || {}, hosted = rec.status === 'VERIFIED' && m.level === 'VERIFIED' && m.company === true && /^https:/.test(v.url || '') && isAts(v.url);
+  for (const e of rec.application_emails || []) e.trusted_platform = hosted && e.type === 'APPLICATION' && e.scope === 'vacancy' && e.source_url === v.url && namesEmployer(rec.company, e.address);
+  for (const g of rec.attachments?.grouping || []) if (g.rule === 'max_size') g.max_kb = maxKb(g.text);
+  return rec;
+}
+// A cached record is reused only for the same vacancy: job id, company and title (Workflow 09 compares the same facts).
+const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+export const sameVacancy = (r, job) => ['application_id', 'job_id', 'company', 'title'].every((k) => same(r[k], job[k]));
 export const companyTokens = (name) => String(name || '').toLowerCase().replace(R.legal, ' ').match(/[\p{L}\p{N}]{3,}/gu) || [];
 
 // --- extraction (pure) ---
@@ -322,7 +342,9 @@ export async function verifyJob(job, { fetchPage, confirm = null, sitemap = null
   }
   rec.application_emails = emails.filter((e) => e.type === 'APPLICATION');
   rec.other_emails = emails.filter((e) => e.type !== 'APPLICATION');
-  for (const e of rec.application_emails) e.domain_matches_employer = sites.has(site(`https://${e.address.split('@')[1]}`));
+  // The recruitment platform's own domain is never the employer's.
+  const platforms = new Set([...rec.seeds, ...rec.fetch_log].filter((x) => isAts(x.url)).map((x) => site(x.url)));
+  for (const e of rec.application_emails) { const d = site(`https://${e.address.split('@')[1]}`); e.domain_matches_employer = sites.has(d) && !platforms.has(d); }
   rec.portals = portals;
   rec.attachments = extractAttachments(best.text);
   Object.assign(rec, classifyRoute(emails, portals, [...refusalText(best.text), ...rec.posting_email_refused_text]));
@@ -494,17 +516,18 @@ async function main(argv) {
   const cacheDays = Number(process.env.VERIFY_CACHE_DAYS ?? 3), budgetMs = Number(process.env.VERIFY_BUDGET_MIN ?? 20) * 60000, t0 = Date.now();
   const old = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null;
   const cached = new Map(old?.rules_sha256 === rulesSha ? old.records.map((r) => [r.application_id, r]) : []);
-  const fresh = (job) => { const r = cached.get(job.application_id); return r && r.job_id === job.job_id && Date.now() - Date.parse(r.verified_at) < cacheDays * 864e5 ? r : null; };
+  const fresh = (job) => { const r = cached.get(job.application_id); return r && sameVacancy(r, job) && Date.now() - Date.parse(r.verified_at) < cacheDays * 864e5 ? r : null; };
   const deps = await liveDeps();
   const records = [];
   let reused = 0, skipped = 0;
   try {
   for (const job of jobs) {
     const c = fresh(job);
-    if (c) { records.push(c); reused++; continue; }
+    if (c) { records.push(deriveFacts(c)); reused++; continue; }
     if (Date.now() - t0 > budgetMs) { skipped++; continue; }
     const h = hist.get(job.application_id) || null;
     const r = await verifyJob(job, { ...deps, history: h, extraLinks: links[job.application_id] || [] });
+    deriveFacts(r);
     r.channel_guard = channelGuard(job, h);
     // Suggestions only: approved records and discovery datasets are never changed here.
     const v = r.application_emails.map((e) => e.address);

@@ -70,3 +70,10 @@ Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only
 - **No guessing:** employers without any official link or ATS board are not guessed.
 - **ATS application forms:** these often carry no description text, so the match stays PROBABLE.
 - **Site key:** the two-label site key is wrong for `*.co.uk`-style domains.
+
+## Recruitment platforms and cache
+
+- An application address on a VERIFIED vacancy page hosted on a known platform (`crawl.ats_hosts`, e.g. Personio) is usable
+  (`trusted_platform: true`) only when the page names the employer, states the address explicitly for applications, and the
+  address's own domain is made of the employer's name. Platform, third-party and free-mail addresses never qualify.
+- A cached record is reused only while application id, job id, company and title are unchanged (and younger than 3 days).

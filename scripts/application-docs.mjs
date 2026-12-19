@@ -15,7 +15,7 @@
 // documents into cv-and-documents.pdf (pdfunite). Missing or unapproved documents, or unsupported rules, block the job.
 // Env: LOCAL_FILES (<repo>/local-files), APPLICATIONS_DIR ($LOCAL_FILES/applications), MAX_APPROVAL_AGE_DAYS (14, capped at 14)
 // Output: $APPLICATIONS_DIR/<application-id>/v<N>/. Never sends anything; final status is always DOCUMENTS_READY_FOR_REVIEW.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, copyFileSync, chmodSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, copyFileSync, chmodSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { generate, wordCount, esc } from './cover-letter.mjs';
 import { internalTerms, RULES } from './ai-cover-letter.mjs';
-import { approvalFingerprint, reviewFingerprint, reviewJob, needsAck, APP_ID, ACK, OK_DUP, MAX_AGE_DAYS, ISO_UTC, REVIEW_FP, APPROVED_VIA, POLICY_VIA, policyBlockers, deliveryChannel, approvedRequirements, supportingTypes, SUPPORTED_RULES } from './approval-contract.mjs';
+import { approvalFingerprint, reviewFingerprint, reviewJob, needsAck, APP_ID, ACK, OK_DUP, MAX_AGE_DAYS, ISO_UTC, REVIEW_FP, APPROVED_VIA, POLICY_VIA, policyBlockers, deliveryChannel, approvedRequirements, supportingTypes, supportedRule, maxBytes } from './approval-contract.mjs';
 export { approvalFingerprint };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -109,7 +109,7 @@ export function checkRecord(rec, { now = Date.now(), seen = new Set() } = {}) {
   const channel = deliveryChannel(reviewJob(rec));
   if (!channel) r.push('no approved delivery channel: select EMAIL or PORTAL in the Review Queue (an address alone is never used)');
   else if (rec.delivery_channel != null && rec.delivery_channel !== channel) r.push(`delivery_channel ${rec.delivery_channel} does not match the approved facts (${channel})`);
-  const req = requirements(rec), unsupported = req.rules.filter(x => !SUPPORTED_RULES.includes(x));
+  const req = requirements(rec), unsupported = req.rules.filter(x => !supportedRule(x));
   if (unsupported.length) r.push(`unsupported attachment rules: ${unsupported.join(', ')} (prepare manually)`);
   for (const d of supportingTypes(req)) if (!approvedDocument(d)) r.push(`required document "${d}" missing or not human-approved (documents/approved.json)`);
   if (str(j.description).length < 200 || j.description_complete !== true) r.push('job description incomplete');
@@ -275,6 +275,8 @@ export async function render({ id, draftPath, queuePath, date }) {
     copyFileSync(src, join(dir, name)); chmodSync(join(dir, name), 0o600); attachments.push(name);
   }
   for (const d of docs) if (sha(readFileSync(d.path)) !== d.sha256) throw new Error(`document "${d.type}" changed during rendering`);
+  const limit = maxBytes(req.rules), total = attachments.reduce((n, f) => n + statSync(join(dir, f)).size, 0);
+  if (total > limit) throw new Error(`PDF files are ${total} bytes together, over the employer's limit of ${limit} bytes: prepare manually`);
   const subject = channel === 'EMAIL' ? str(draft.email.subject) : null;
   const out = ['cover-letter.json', ...attachments];
   if (subject) {

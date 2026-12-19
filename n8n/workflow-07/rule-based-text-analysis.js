@@ -25,6 +25,25 @@ function sentences(text) {
     .map(s => s.trim()).filter(Boolean);
 }
 
+// Experience wording without a number, judged per list item: a depth/duration word must qualify experience ("fundierte Kenntnisse" does
+// not), a bare "Berufserfahrung" counts, and statements about the employer ("unsere langjährige Erfahrung") or pay never do.
+const EXPERIENCE = /erfahrung|experience/, EMPLOYER = /(\bunser(e[nmrs]?)?|\bour)\s+(\S+\s+){0,2}$|\bwir\s+(haben|verfügen|blicken|bringen)\b.*$|\bwe\s+(have|bring)\b.*$/;
+// Optional only when the marker belongs to this statement: just before it, or after it within the same phrase. "idealerweise als ..."
+// after the statement qualifies something else.
+const optionalAt = (low, i) => hasAny(low.slice(Math.max(0, i - 40), i), T.preferred_markers)
+  || hasAny(low.slice(i, i + 80).split(/[,.;:]/)[0], T.preferred_markers.filter(m => !/^(idealerweise|ideally|gerne)$/.test(m)));
+function vagueExperience(sentence) {
+  const out = [];
+  for (const c of sentence.split(/\s[-–*•]\s+|[•;]/)) {
+    const low = c.toLowerCase();
+    let at = T.ambiguous_experience_words.map(w => low.indexOf(w)).filter(i => i >= 0 && EXPERIENCE.test(low.slice(i, i + 80)) && !EMPLOYER.test(low.slice(0, i)));
+    if (!at.length) at = [...low.matchAll(/berufserfahrung|(professional|work) experience/g)].map(m => m.index)
+      .filter(i => !hasAny(low, T.entry_level_words) && !/\b(ohne|keine|nach|without|no)\s+(\S+\s+)?$/.test(low.slice(0, i)) && !EMPLOYER.test(low.slice(0, i)));
+    if (at.length) out.push({ kind: at.every(i => optionalAt(low, i)) ? 'preferred_ambiguous' : 'ambiguous', years: null, sentence: c.trim() });
+  }
+  return out;
+}
+
 function parseExperience(text) {
   const evidence = [];
   for (const s of sentences(text)) {
@@ -64,9 +83,9 @@ function parseExperience(text) {
       }
       continue;
     }
-    if (hasAny(low, T.ambiguous_experience_words)) {
-      evidence.push({ kind: isPreferred ? 'preferred_ambiguous' : 'ambiguous', years: null, sentence: s });
-    } else if (hasAny(low, T.entry_level_words)) {
+    const vague = vagueExperience(s);
+    if (vague.length) evidence.push(...vague);
+    else if (hasAny(low, T.entry_level_words)) {
       evidence.push({ kind: 'entry_level', years: 0, sentence: s });
     }
   }

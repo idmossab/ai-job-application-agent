@@ -192,6 +192,7 @@ for (const b of batchesOf('Read Claimed Batches', 'Parse Claimed Batches').conca
 const autoOn = cfg.auto_policy_enabled === true, policyLimit = Math.max(0, Number(cfg.auto_policy_daily_limit) || 0);
 let policyLeft = policyLimit - [...ledger.values()].filter(l => l.via === POLICY_VIA && String(l.approved_at).slice(0, 10) === capturedAt.slice(0, 10)).length;
 const policyNotQualified = [];
+const notQualified = (id, reasons, j) => policyNotQualified.push({ application_id: id, company: clean(j.company || j.Company, 80), title: clean(j.title || j['Job Title'], 120), score: j.cv_match_score ?? null, reasons });
 function evaluate(id, row) {
   const r = [], base = fresh.get(id), hd = String(row['Human Decision'] || '').trim(), auto = autoOn && ['', 'Pending'].includes(hd);
   if (!APP_ID.test(id)) r.push('invalid application_id');
@@ -217,7 +218,7 @@ function evaluate(id, row) {
   if (!/^https:\/\/\S+$/.test(String(job.job_url || ''))) r.push('job_url missing or not https');
   for (const k of ['job_id', 'company', 'title']) if (!String(job[k] || '').trim()) r.push(k + ' missing');
   if (String(job.description || '').trim().length < 200 || job.description_complete !== true) r.push('job description incomplete');
-  if (r.length) return r;
+  if (r.length && !auto) return r;
   const rec = {
     application_id: id, job_id: job.job_id, profile_id: pid, application_status: 'Approved', duplicate_status: String(job.duplicate_check).toUpperCase(),
     manual_review: manual, manual_review_ack: manual ? notes : null,
@@ -232,9 +233,9 @@ function evaluate(id, row) {
       // Language gaps are advisory for every profile: recorded for the human, never a policy blocker.
       language_warnings: (base.review_reasons || []).filter(x => LANG_ADVISORY.test(String(x))),
       warnings: (base.review_reasons || []).filter(x => !/^ELIGIBLE with score \d+$/.test(String(x)) && !LANG_ADVISORY.test(String(x))).concat(base.within_daily_capacity === false ? ['outside daily capacity'] : []) };
-    const why = policyBlockers(rec);
-    if (!why.length && !(prior && prior.approved_at === at) && policyLeft <= 0) why.push('daily automatic limit (' + policyLimit + ') reached; next run');
-    if (why.length) { policyNotQualified.push({ application_id: id, reasons: why }); return why.map(x => 'automatic policy: ' + x); }
+    const why = policyBlockers(rec).map(x => 'automatic policy: ' + x);
+    if (!r.length && !why.length && !(prior && prior.approved_at === at) && policyLeft <= 0) why.push('automatic policy: daily automatic limit (' + policyLimit + ') reached; next run');
+    if (r.length || why.length) return r.concat(why); // early gate failures first, then every policy blocker
     if (!(prior && prior.approved_at === at)) policyLeft--;
   }
   rec.approval.fingerprint = approvalFingerprint(rec);
@@ -247,6 +248,7 @@ let notApproved = 0;
 for (const [id, row] of live) {
   const ev = evaluate(id, row), prior = ledger.get(id);
   if (Array.isArray(ev)) {
+    if (autoOn && ['', 'Pending'].includes(String(row['Human Decision'] || '').trim())) notQualified(id, ev, fresh.get(id) || row);
     if (prior) revocations.push({ application_id: id, revoked_at: capturedAt, reason: 'previously exported approval no longer valid: ' + ev[0] });
     if (row['Human Decision'] === 'Approve') rejected.push({ application_id: id, reasons: ev }); else notApproved++;
     continue;
@@ -256,6 +258,9 @@ for (const [id, row] of live) {
   if (prior) revocations.push({ application_id: id, revoked_at: before(ev.approval.approved_at), reason: 'superseded by a newer approval' });
   exports.push(ev);
 }
+// Jobs of this run that never reached the Review Queue sheet (rejected, analysis error, possible duplicate) are reported too.
+if (autoOn) for (const [q, jobs] of Object.entries(summary.queues || {})) for (const j of jobs || []) if (!live.has(j.application_id))
+  notQualified(j.application_id, ['not in the Review Queue sheet (queue ' + q + ')'].concat((j.review_reasons || []).map(x => clean(x, 300))), j);
 // Best opportunities first (Workflow 09 order: score band, then verified e-mail routes).
 const order = [...fresh.keys()];
 exports.sort((a, b) => order.indexOf(a.application_id) - order.indexOf(b.application_id));

@@ -265,6 +265,31 @@ assert.equal(lib11(rec), nodeApproval(rec));
   assert.deepEqual([ex('Erste Berufserfahrung (maximal 2 Jahre) in Go.').status, ex('Erste Berufserfahrung (maximal 2 Jahre) in Go.').mandatoryMin], ['entry_level', 0], 'an upper bound is no minimum');
   assert.equal(ex('Mindestens 2 Jahre Berufserfahrung in Go.').mandatoryMin, 2);
   assert.equal(analyze('email-marketing', ['Erste Erfahrung mit React']).category === 'Software Development', false);
+  // Employer self-descriptions and depth of knowledge are no experience requirement; real ones still are, also when unnumbered.
+  for (const [d, want] of [['Mit unseren Methoden und fundierter Technologieexpertise unterstützen wir Kunden.', 'not_stated'], ['Module unterstreichen unsere langjährige Erfahrung.', 'not_stated'],
+    ['Fundierte Kenntnisse in Docker.', 'not_stated'], ['Gehalt je nach Berufserfahrung.', 'not_stated'], ['Auch ohne Berufserfahrung.', 'not_stated'], ['Mehrjährige Erfahrung mit React.', 'ambiguous'],
+    ['Du hast mehrere Jahre Erfahrung in Go.', 'ambiguous'], ['Berufserfahrung in der Entwicklung.', 'ambiguous'], ['Idealerweise mehrjährige Erfahrung.', 'preferred_only'],
+    ['Fundierte Erfahrung in der Entwicklung, idealerweise als Full Stack Developer.', 'ambiguous'], ['Mehrjährige Berufserfahrung in der Webentwicklung, sicher im Backend Docker von Vorteil', 'ambiguous'],
+    ['Wünschenswert, kein Muss - Fundierte Webdesign-Kenntnisse - Docker', 'not_stated']]) assert.equal(ex(d).status, want, d);
+  // No credit for skills the CV does not have, hidden behind another word of the same item.
+  assert.ok(st('fullstack', 'REST APIs und einfache CI/CD-Pipelines sind dir vertraut').credit < 1);
+  assert.equal(st('fullstack', 'Erfahrung mit CI/CD-Pipelines, REST APIs oder Microservices').credit, 1, 'alternatives');
+  assert.equal(st('fullstack', 'Interesse an REST APIs und CI/CD').credit, 1, 'interest is no skill requirement');
+  assert.equal(st('fullstack', 'Kenntnisse in GitHub Copilot').credit, 0, 'Copilot is not Git');
+  assert.equal(st('fullstack', 'Anthropic-API oder MCP-Server produktiv eingesetzt').credit, 0.5, 'an AI API is not just any API');
+  // Nothing checkable extracted: low score and a human, never a normalized 100.
+  const nodes = { Configuration: J(config), 'Verify CV & Build Profile': J({ profileId: 'fullstack', candidate_facts: facts, review_flags: [] }), 'Detect Duplicates': J({ id: 'J', title: 'Full Stack Developer', description: desc }) };
+  const judge = (mand, unsupportedFacts = []) => { const analysis = { ...analyze('fullstack', mand), unsupportedFacts };
+    const d = run(code('07', 'Decision Engine'), nodes, J({ jobId: 'J', ruleBased: { languages: [], leadership: [], workAuthorizationOrRelocation: [], experience: ex(desc) }, extracted: { minimum_experience_years: null, leadership_requirements: [], required_languages: [], contract_type: 'Vollzeit' }, analysis }));
+    const j = run(code('07', 'Job Scoring'), nodes, d)[0].json; return [j.score.total, j.decision.decision, j.decision.reason]; };
+  const none = judge([]); assert.ok(none[0] < 85, String(none)); assert.equal(none[1], 'MANUAL REVIEW'); assert.match(none[2], /No checkable mandatory requirement/);
+  const ok = judge(['Erste Erfahrung mit React'], [{ field: 'leadership_requirements', evidence: '' }, { field: 'required_languages', text: 'Deutsch', evidence: '' }]);
+  assert.deepEqual(ok.slice(0, 2), [100, 'ELIGIBLE'], ok[2]);
+  assert.equal(judge(['Erste Erfahrung mit React'], [{ field: 'leadership_requirements', text: 'Teamleitung', evidence: 'x' }])[1], 'MANUAL REVIEW', 'a stated fact without evidence still blocks');
+  // Employer size limit, measured on the attached PDFs (same helper in WF12, WF13, WF14).
+  const un = vm.runInNewContext(`const ATT = ['cover-letter.pdf', 'cv.pdf'];\n${code('13', 'Build Drafts').match(/const attachmentsOf = .*/)[0]}\n${fn(code('13', 'Build Drafts'), 'uncovered')}\nuncovered`, {});
+  const size = (rule, bytes) => un({ documents: ['cover_letter', 'cv'], rules: [rule] }, null, { 'cover-letter.pdf': { bytes }, 'cv.pdf': { bytes } }).length;
+  assert.deepEqual([size('max_size_35000kb', 17.5e6), size('max_size_35000kb', 17.6e6), size('max_size_35000kb', undefined), size('pdf_only', undefined)], [0, 1, 1, 0]);
 }
 
 console.log(`n8n-workflows tests ok (WF12 ${o12.passed}/${o12.total}, WF13 ${o13.passed}/${o13.total}, WF13 guard, WF14 self-tests, WF15 ${t15.self_tests.passed}/${t15.self_tests.total} + tracking/Dashboard + Gmail sent detection, n8n-sync switches)`);

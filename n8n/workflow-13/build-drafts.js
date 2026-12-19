@@ -84,6 +84,8 @@ function uncovered(req, md, files) {
   const sup = new Set(((md && md.supporting_documents) || []).map(d => d && d.type));
   const miss = req.documents.filter(d => d === 'cover_letter' ? !has('cover-letter.pdf') : d === 'cv' ? !(has('cv.pdf') || combined) : !(sup.has(d) && (has(d + '.pdf') || combined)));
   if (req.rules.includes('combined_supporting_pdf') && sup.size && !combined) miss.push('CV and supporting documents as one PDF');
+  const limit = Math.min(...req.rules.map(r => /^max_size_(\d+)kb$/.exec(r)).filter(Boolean).map(m => m[1] * 1000));
+  if (limit < Infinity && !(att.reduce((n, a) => n + (files[a] ? files[a].bytes : 0), 0) <= limit)) miss.push('PDF files within the employer limit of ' + limit + ' bytes');
   return miss;
 }
 // Real jobs: only Workflow 12 delivery records (delivery-prepared/v1), re-validated against the current files.

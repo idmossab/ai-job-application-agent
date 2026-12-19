@@ -67,6 +67,9 @@ export function approvedRequirements(method) {
 }
 export const TEXT_ITEMS = ['salary_expectation', 'start_date']; // answered in the texts, not attached files
 export const SUPPORTED_RULES = ['separate_cover_letter_pdf', 'combined_supporting_pdf', 'pdf_only'];
+export const supportedRule = r => SUPPORTED_RULES.includes(r) || /^max_size_[1-9]\d*kb$/.test(r); // plain max_size = limit not readable: blocks
+// Employer size limit in bytes (1 kB = 1000 bytes), applied to all PDFs together; Infinity when none is stated.
+export const maxBytes = rules => Math.min(...(rules || []).map(r => /^max_size_(\d+)kb$/.exec(r)).filter(Boolean).map(m => m[1] * 1000));
 // Supporting documents = required documents other than the generated cover letter, the CV and text items.
 export const supportingTypes = req => ((req && req.documents) || []).filter(d => !['cover_letter', 'cv', ...TEXT_ITEMS].includes(d));
 

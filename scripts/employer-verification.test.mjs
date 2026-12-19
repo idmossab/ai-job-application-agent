@@ -2,7 +2,7 @@
 // Usage: node scripts/employer-verification.test.mjs
 import assert from 'node:assert/strict';
 import {
-  extractEmails, extractPortals, extractAttachments, classifyRoute, classifyClause, refusalText, matchVacancy, seedLinks, pageLinks, sitemapLocs, verifyJob, summarize, pageText,
+  extractEmails, extractPortals, extractAttachments, classifyRoute, classifyClause, refusalText, matchVacancy, seedLinks, pageLinks, sitemapLocs, verifyJob, summarize, pageText, deriveFacts, sameVacancy,
 } from './employer-verification.mjs';
 
 const page = ({ h1, body, extra = '' }) => `<html><head><title>Karriere | ${h1}</title></head><body><nav><a href="/karriere/jobs/">Jobs</a></nav>
@@ -197,3 +197,24 @@ const cards = '<div class="card"><div class="t">Lagerhelfer (m/w/d)</div><a href
 const cl = pageLinks(cards, 'https://jobs.fiktiv.de/');
 assert.match(cl[1].text, /E-Mail-Marketing- Manager/); assert.doesNotMatch(cl[1].text, /Lagerhelfer/); assert.doesNotMatch(cl[0].text, /E-Mail/);
 console.log('employer-verification card-link test: PASS');
+
+// Recruitment platform page (Personio): the explicit application address counts only when its own domain names the employer.
+{
+  const url = 'https://fiktiv-germany.jobs.personio.de/job/1';
+  const ats = (address, over = {}, e = {}) => deriveFacts({ company: 'Fiktiv Germany AG', status: 'VERIFIED', vacancy: { url, match: { level: 'VERIFIED', company: true } },
+    application_emails: [{ address, type: 'APPLICATION', scope: 'vacancy', source_url: url, ...e }], ...over }).application_emails[0].trusted_platform;
+  assert.equal(ats('bewerbung@fiktiv.de'), true); assert.equal(ats('jobs@fiktiv-germany.com'), true);
+  for (const a of ['bewerbung@personio.de', 'x@gmail.com', 'jobs@germany.de', 'hr@fiktiv-recruiting.de', 'a@fiktivo.de']) assert.equal(ats(a), false, a);
+  assert.equal(ats('bewerbung@fiktiv.de', { status: 'PROBABLE' }), false);
+  assert.equal(ats('bewerbung@fiktiv.de', { vacancy: { url, match: { level: 'VERIFIED', company: false } } }), false, 'employer not confirmed');
+  assert.equal(ats('bewerbung@fiktiv.de', { vacancy: { url: 'https://jobs-blog.example/1', match: { level: 'VERIFIED', company: true } } }), false, 'unknown platform');
+  assert.equal(ats('bewerbung@fiktiv.de', {}, { type: 'ENQUIRY' }), false); assert.equal(ats('bewerbung@fiktiv.de', {}, { scope: 'site' }), false);
+  // The stated size limit is read, also from cached records; an unreadable one stays null (blocks later).
+  const kb = (text) => deriveFacts({ attachments: { grouping: [{ rule: 'max_size', text }] } }).attachments.grouping[0].max_kb;
+  assert.equal(kb('Bewerben (Dateigröße max. 35 MB).'), 35000); assert.equal(kb('höchstens 7,5 MB'), 7500); assert.equal(kb('kleine Dateien'), null);
+  // Cache: same id, job id, company and title only.
+  const r = { application_id: 'APP-1', job_id: 'x:1', company: 'Fiktiv AG', title: 'E-Mail-Marketing Manager' };
+  assert.ok(sameVacancy(r, { ...r, title: ' e-mail-marketing manager ' }));
+  for (const k of ['job_id', 'company', 'title']) assert.ok(!sameVacancy(r, { ...r, [k]: 'changed' }), k);
+  console.log('employer-verification platform/size/cache tests: PASS');
+}

@@ -55,7 +55,7 @@ function scoreJob(r) {
   // 2. Required skills (unique concepts)
   const itemsScore = list => { const xs = (list || []).filter(q => q.credit !== null); if (!xs.length) return null; return { score: xs.reduce((s, q) => s + q.credit, 0) / xs.length, matched: xs.filter(q => q.credit > 0).map(q => q.text + (q.status === 'partial' ? ' (partial)' : '')), missing: xs.filter(q => q.credit < 1).map(q => q.text) }; };
   const req = itemsScore(an.mandatory);
-  parts.required_skills = req ? req.score : null;
+  parts.required_skills = req ? req.score : 0; // no checkable requirement = no evidence: never normalized away (100 from one duty)
 
   // 3. Relevant experience
   const exp = r.ruleBased.experience;

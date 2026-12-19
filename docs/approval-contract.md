@@ -114,7 +114,9 @@ A record passes only if all of these hold (plus section 4a):
 - `approvedRequirements()` parses the attachments and rules (same expression as Workflow 12). Supporting documents
   (all but `cover_letter`, `cv`, `salary_expectation`, `start_date`) must be `status: "approved"` with a matching sha256
   in `$LOCAL_FILES/documents/approved.json` (`approved-documents/v1`). Supported rules: `separate_cover_letter_pdf`,
-  `combined_supporting_pdf` (CV + supporting documents → `cv-and-documents.pdf`), `pdf_only`. Anything else blocks.
+  `combined_supporting_pdf` (CV + supporting documents → `cv-and-documents.pdf`), `pdf_only`, `max_size_<n>kb` (employer limit, 1 kB = 1000 bytes, checked
+  against the real size of all PDFs together at render time and again in Workflows 12–14; a limit that could not be read stays
+  `max_size` and blocks). Anything else blocks.
 - Workflows 12–14 validate exactly `metadata.attachments` (+ `email.txt|html` for EMAIL). Versions without
   `metadata.attachments` (generated earlier, e.g. Betzold) keep the four-file set and their document approval.
 - Vectors: `approval-vectors.json` → `delivery_channel`, `approved_requirements`.

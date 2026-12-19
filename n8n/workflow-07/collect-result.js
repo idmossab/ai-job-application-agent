@@ -4,13 +4,14 @@ const prep = $('Prepare Chat Request').first().json;
 const job = prep.job;
 const norm = s => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const text = norm(job.description);
-const tokens = new Set(text.split(' '));
+const stem = w => (w.length > 5 ? w.replace(/(en|er|es|em|e|n|s)$/, '') : w); // German inflection: mehrjährige = mehrjähriger
+const tokens = new Set(text.split(' ').map(stem));
 const supported = q => {
   const n = norm(q);
   if (!n) return false;
   if (text.includes(n)) return true;
   const t = n.split(' ').filter(x => x.length > 2);
-  return t.length > 0 && t.filter(x => tokens.has(x)).length / t.length >= 0.85;
+  return t.length > 0 && t.filter(x => tokens.has(stem(x))).length / t.length >= 0.85;
 };
 const LISTS = ['responsibilities', 'mandatory_qualifications', 'preferred_qualifications', 'required_languages', 'preferred_languages', 'leadership_requirements'];
 
@@ -25,7 +26,7 @@ function evaluate(res) {
   }
   if (!data || typeof data !== 'object' || LISTS.some(k => !Array.isArray(data[k]))) return { ok: false, error: 'schema mismatch', res };
   const quotes = [];
-  for (const k of LISTS) for (const f of data[k]) quotes.push({ field: k, text: f.text || f.language, evidence: f.evidence });
+  for (const k of LISTS) for (const f of data[k]) if (k !== 'leadership_requirements' || String(f.text || f.evidence || '').trim()) quotes.push({ field: k, text: f.text || f.language, evidence: f.evidence });
   for (const k of ['mandatory_experience', 'preferred_experience']) {
     const e = data[k];
     if (!e || e.years === null || e.years === undefined) continue;
@@ -33,7 +34,8 @@ function evaluate(res) {
     quotes.push({ field: k, text: String(e.years), evidence: e.evidence || (yearsInText ? String(e.years) : null), verified: yearsInText });
   }
   const unsupported = quotes.filter(q => !(q.verified || supported(q.evidence)));
-  const support = quotes.length ? (quotes.length - unsupported.length) / quotes.length : 0;
+  const lang = q => /_languages$/.test(q.field), all = quotes.filter(q => !lang(q)).length; // languages are advisory: no retry because of them
+  const support = all ? (all - unsupported.filter(q => !lang(q)).length) / all : 0;
   return { ok: true, data, unsupported, support, res };
 }
 

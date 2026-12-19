@@ -48,6 +48,7 @@ export function n8nSummary(stdout) {
   let ex; try { ex = JSON.parse(stdout.slice(i)); } catch { return ''; }
   const fs = ex?.data?.resultData?.runData?.['Final Summary']?.[0]?.data?.main?.[0]?.[0]?.json;
   if (!fs) return ex.status || '';
+  if (Array.isArray(fs.stats?.auto_policy?.not_qualified)) fs.stats.auto_policy.not_qualified = fs.stats.auto_policy.not_qualified.length; // reasons: runs/<date>/wf11-export.out
   const pick = ['mode', 'counts', 'stats', 'planned', 'written', 'gmail', 'dashboard', 'self_tests'].filter(k => fs[k] !== undefined);
   return JSON.stringify(Object.fromEntries(pick.map(k => [k, fs[k]]))).slice(0, 600);
 }
