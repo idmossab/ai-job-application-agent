@@ -12,10 +12,10 @@ const ROLE = (M.profile_roles || {})[PID] || { label: 'Email Marketing', adjacen
 const lower = s => String(s ?? '').toLowerCase();
 // Expand coordinated German compounds: "E-Mail-/Newsletter-Marketing" -> "E-Mail-Marketing / Newsletter-Marketing"
 const expand = s => lower(s).replace(/([a-zäöüß]+(?:-[a-zäöüß]+)*)-\s*(\/|und|oder|bzw\.?|&)\s*([a-zäöüß]+(?:-[a-zäöüß]+)*)-([a-zäöüß]+)/g, '$1-$4 $2 $3-$4');
-const normSkill = s => expand(s).replace(/e-mail/g, 'email').replace(/[-_/()+,.:;*]/g, ' ').replace(/\s+/g, ' ').replace(/github copilot/g, 'copilot').trim(); // Copilot is an AI tool, not Git
+const normSkill = s => expand(s).replace(/e-mail/g, 'email').replace(/c\+\+/g, 'cpp').replace(/[-_/()+,.:;*]/g, ' ').replace(/\s+/g, ' ').replace(/github copilot/g, 'copilot').trim(); // Copilot is an AI tool, not Git
 const esc = s => s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
 const hasAlias = (n, a) => (a.length <= 4 ? new RegExp('(^| )' + esc(a) + '($| )') : new RegExp('(^| )' + esc(a))).test(n);
-const conceptsOf = s => { const n = normSkill(s); return Object.entries(M.concepts).filter(([, al]) => al.some(a => hasAlias(n, a))).map(([c]) => c); };
+const conceptsOf = s => { const n = normSkill(s); return Object.entries({ ...M.concepts, ...(M.profile_concepts || {})[PID] }).filter(([, al]) => al.some(a => hasAlias(n, a))).map(([c]) => c); };
 const toolsOf = s => { const n = normSkill(s); return rules.never_assume_skills.filter(t => hasAlias(n, normSkill(t))); };
 // Skills absent from the approved CV profile (matching_v2.profile_gaps, see gaps_not_in_cv): never covered by another skill of the same item, unless the item
 // offers alternatives or only asks for interest.
@@ -72,7 +72,9 @@ function evalItem(q) {
   if (!concepts.length && !tools.length && /(berufserfahrung|erfahrung|experience)/.test(n)) return { text: q.text, status: 'experience', credit: null };
   if (!concepts.length && !tools.length) return { text: q.text, evidence: q.evidence, status: 'unrecognized', credit: 0 };
   const parts = [...concepts.map(creditOf), ...tools.map(() => 0)];
-  const credit = Math.round(parts.reduce((s, x) => s + x, 0) / parts.length * 100) / 100;
+  // Use in production is professional experience: without months in this role a listed skill only counts half.
+  const prod = !roleMonths && /(^| )(produktiv(e[nmr]?)? (im )?(eingesetzt|genutzt|einsatz|betrieb|umgebung|umfeld|system|(web ?)?anwendung)|in production|production environment)/.test(n);
+  const credit = Math.min(prod ? 0.5 : 1, Math.round(parts.reduce((s, x) => s + x, 0) / parts.length * 100) / 100);
   return { text: q.text, evidence: q.evidence, concepts, tools, credit, status: credit >= 1 ? 'met' : credit > 0 ? 'partial' : 'missing' };
 }
 

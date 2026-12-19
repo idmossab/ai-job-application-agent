@@ -29,7 +29,8 @@
     "direct": "(full[\\s-]?stack|back[\\s-]?end|software|web|java|golang|\\bgo\\b|anwendungs)[\\s-]*(developer|entwickler|engineer)|softwareentwickler|webentwickler|anwendungsentwickler|(automation|automatisierungs?|integration)[\\s-]*(developer|entwickler|engineer)",
     "related": "developer|entwickler|engineer|programmierer|front[\\s-]?end",
     "exclude": "\\b(senior|sr\\.?|lead|teamlead|team[\\s-]lead|head|director|direktor|chief|principal|staff|architect|architekt|manager|managerin|vp|cto)\\b|leiter|leitung|werkstudent|praktik|ausbildung|azubi|minijob|aushilfe|freelance|duales studium|abschlussarbeit|thesis",
-    "review": "(?!)"
+    "review": "(?!)",
+    "priority": "\\b(junior|jr|entry[\\s-]?level|(berufs)?einsteiger|absolvent|graduate|trainee)"
   },
   "leadership": "führungserfahrung|personalverantwortung|disziplinarische|mitarbeiterführung|führung (eines|des|von) (teams?|mitarbeit)|teamleitung|team leadership|people management|lead(ing)? a team|manag(e|ing) a team|direct reports",
   "signals": {

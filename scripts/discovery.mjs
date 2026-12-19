@@ -16,7 +16,7 @@ export function loadProfile(name = 'email-marketing') {
     keywords: [...p.search.keywords_direct, ...p.search.keywords_related],
     re: {
       prefilter: rx(p.search.prefilter_title), direct: rx(p.title.direct), related: rx(p.title.related),
-      exclude: rx(p.title.exclude), review: rx(p.title.review), leadership: rx(p.leadership), incidental: rx(p.incidental), agency: rx(p.agency_boilerplate),
+      exclude: rx(p.title.exclude), review: rx(p.title.review), priority: rx(p.title.priority || '(?!)'), leadership: rx(p.leadership), incidental: rx(p.incidental), agency: rx(p.agency_boilerplate),
       strong: rxMap(p.signals.strong), medium: rxMap(p.signals.medium), avoid: rxMap(p.avoid_focus),
       legal: new RegExp(`^(${p.duplicates.legal_forms})$`, 'i'),
     },

@@ -226,9 +226,10 @@ if (PERSONIO_BOARDS > 0) {
   }
 }
 
-// Prefer: German postings in Germany, application email, permanent, email-specific title, then most recent.
+// Prefer: titles in the profile's `title.priority` (fullstack: junior/entry level), then German postings in Germany, application email, permanent, email-specific title, then most recent.
 const germanPosting = (j) => j.country === 'Germany' || /\b(und|wir|ihre|deine|sie)\b/i.test(j.description || '');
-const rank = (j) => j.relevance_score * 10 + (germanPosting(j) ? 5 : 0) + (j.application_email ? 3 : 0) + (j.contract_type === 'permanent' ? 1 : 0);
+const entry = (j) => PROFS.find((p) => p.profile === j.discovery_profile)?.re.priority.test(j.title || '');
+const rank = (j) => (entry(j) ? 1000 : 0) + j.relevance_score * 10 + (germanPosting(j) ? 5 : 0) + (j.application_email ? 3 : 0) + (j.contract_type === 'permanent' ? 1 : 0);
 const all = [...results.values()];
 const byRank = (a, b) => rank(b) - rank(a) || String(b.published_date).localeCompare(String(a.published_date));
 // Fair share per profile first (scores of different profiles are not comparable), then free slots by rank.

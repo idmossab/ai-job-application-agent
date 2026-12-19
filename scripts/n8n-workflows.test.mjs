@@ -244,7 +244,7 @@ assert.equal(lib11(rec), nodeApproval(rec));
 
   const edu = [{ program: 'Vertiefungsstudium in Informatik (Bac+3)', completed: true, fields: ['computer science'] }, { program: 'Fachtechniker für Softwareentwicklung', completed: true, fields: ['software development'] },
     { program: 'Hochschulabschluss in Physik', completed: true, fields: ['physics', 'natural sciences'], zab_evaluation: true }, { program: 'Zone01', completed: false, fields: ['software development'] }];
-  const facts = { skills: { backend: ['Go', 'Java', 'Spring Boot', 'REST APIs'].map(name => ({ name })), frontend: ['TypeScript', 'React'].map(name => ({ name })) },
+  const facts = { skills: { backend: ['Go', 'Java', 'Spring Boot', 'REST APIs'].map(name => ({ name })), frontend: ['TypeScript', 'React'].map(name => ({ name })), devops: ['CI/CD', 'C#', 'C++'].map(name => ({ name })) },
     professional_experience: [{ responsibilities: ['Versand von E-Mail-Kampagnen'] }], experience: { jobs: [{ label: 'E-Mail-Marketing', months: 24, domains: ['Email Marketing'], pendingReview: false }] }, languages: [], education: edu };
   const desc = 'Ihre Aufgaben: Entwicklung von REST APIs in Java und Spring Boot. Ihr Profil: Abgeschlossenes Studium der Informatik oder vergleichbare Qualifikation. Erste Erfahrung mit React.';
   const analyze = (pid, mand, d = desc) => run(code('07', 'Analyze Requirements'), { Configuration: J(config), 'Verify CV & Build Profile': J({ profileId: pid, candidate_facts: facts }),
@@ -272,11 +272,21 @@ assert.equal(lib11(rec), nodeApproval(rec));
     ['Fundierte Erfahrung in der Entwicklung, idealerweise als Full Stack Developer.', 'ambiguous'], ['Mehrjährige Berufserfahrung in der Webentwicklung, sicher im Backend Docker von Vorteil', 'ambiguous'],
     ['Wünschenswert, kein Muss - Fundierte Webdesign-Kenntnisse - Docker', 'not_stated']]) assert.equal(ex(d).status, want, d);
   // No credit for skills the CV does not have, hidden behind another word of the same item.
-  assert.ok(st('fullstack', 'REST APIs und einfache CI/CD-Pipelines sind dir vertraut').credit < 1);
+  assert.ok(st('fullstack', 'REST APIs und Kubernetes sind dir vertraut').credit < 1);
+  assert.ok(st('fullstack', 'Gute Kenntnisse in C# und .NET').credit < 1, '.NET is not on the CV');
+  for (const t of ['REST APIs und einfache CI/CD-Pipelines sind dir vertraut', 'Kenntnisse in C++', 'Kenntnisse in C#']) assert.equal(st('fullstack', t).credit, 1, t);
+  assert.equal(st('email-marketing', 'Kenntnisse in C#').credit, 0, 'fullstack terms stay out of the email-marketing profile');
+  assert.equal(st('fullstack', 'Mehrere Projekte mit React in produktiven Webanwendungen').credit, 0.5, 'production use is never assumed from projects');
   assert.equal(st('fullstack', 'Erfahrung mit CI/CD-Pipelines, REST APIs oder Microservices').credit, 1, 'alternatives');
   assert.equal(st('fullstack', 'Interesse an REST APIs und CI/CD').credit, 1, 'interest is no skill requirement');
   assert.equal(st('fullstack', 'Kenntnisse in GitHub Copilot').credit, 0, 'Copilot is not Git');
   assert.equal(st('fullstack', 'Anthropic-API oder MCP-Server produktiv eingesetzt').credit, 0.5, 'an AI API is not just any API');
+  // Same minimum scores in every copy; junior titles first inside a score band, fullstack only.
+  const mins = [['11', 'Build Export Plan'], ['12', 'Evaluate & Route'], ['14', 'Evaluate & Plan']].map(([w, n]) => code(w, n).match(/POLICY_MIN_SCORE = .*/)[0]);
+  assert.deepEqual(new Set(mins), new Set([readFileSync(new URL('./approval-contract.mjs', import.meta.url), 'utf8').match(/POLICY_MIN_SCORE = .*/)[0]]));
+  const order = vm.runInNewContext(`const C = { similar_score_band: 5, queue_order: ['Q'], entry_level_titles: { fullstack: '\\\\bjunior' } };\n${fn(code('09', 'Build Review Queues'), 'rank')}\nrank`, {});
+  const rk = (company, title, cv_match_score, profile_id = 'fullstack') => ({ company, title, cv_match_score, profile_id, queue: 'Q', discovery_relevance: {} });
+  assert.equal(order([rk('A', 'Dev', 79), rk('B', 'Junior Dev', 76), rk('C', 'Dev', 80), rk('D', 'Junior CRM', 75, 'email-marketing')]).Q.map(r => r.company).join(''), 'CBAD');
   // Nothing checkable extracted: low score and a human, never a normalized 100.
   const nodes = { Configuration: J(config), 'Verify CV & Build Profile': J({ profileId: 'fullstack', candidate_facts: facts, review_flags: [] }), 'Detect Duplicates': J({ id: 'J', title: 'Full Stack Developer', description: desc }) };
   const judge = (mand, unsupportedFacts = []) => { const analysis = { ...analyze('fullstack', mand), unsupportedFacts };

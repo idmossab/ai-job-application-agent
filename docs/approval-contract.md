@@ -138,7 +138,8 @@ An application whose Applications row shows a submission is never prepared for d
 Not a human approval and never written into a human column. Enabled only by `auto_policy_enabled` (WF11, WF12, WF13, WF14).
 
 - **Job (WF11)**: a Review Queue row with Human Decision Pending/empty whose fresh WF09 job passes `policyBlockers()`
-  (`scripts/approval-contract.mjs`, copies in WF11/WF12/WF14): queue `READY_FOR_APPROVAL`, matching `ELIGIBLE`, `cv_match_score ≥ 85`,
+  (`scripts/approval-contract.mjs`, copies in WF11/WF12/WF14): queue `READY_FOR_APPROVAL`, matching `ELIGIBLE`, `cv_match_score` ≥ the
+  profile's minimum (`POLICY_MIN_SCORE`: fullstack 75, every other profile 85),
   no missing mandatory qualifications, no review warnings (incl. daily capacity), `manual_review = false`, duplicate `NEW`, verified
   e-mail route (with EMAIL and PORTAL available the policy chooses EMAIL), and the row's Review Fingerprint is one WF10 wrote for these
   facts. Export record: `approval.approved_via = "auto-policy/v1"`, `approved_at` = first decision time (kept while the facts are

@@ -227,7 +227,7 @@ Nothing is ever sent: no workflow calls `messages.send` or `drafts.send`, `autom
 submitted (they stay in the Review Queue as an optional manual queue), follow-ups are only flagged.
 
 **Automatic policy** (`auto-policy/v1`, [approval contract 4c](docs/approval-contract.md)): a job that nobody has decided (Pending) is
-prepared automatically only if it is ELIGIBLE, in READY_FOR_APPROVAL, scores **≥ 85**, has no mandatory gaps, no warnings, no manual
+prepared automatically only if it is ELIGIBLE, in READY_FOR_APPROVAL, scores at least its profile's minimum (**fullstack 75, email-marketing 85**), has no mandatory gaps, no warnings, no manual
 review, duplicate status NEW and a verified e-mail route; at most 20 per day (best-ranked first; never a quota). Its documents are auto-approved only when every
 validation passed without warnings. The decision is recorded separately (`local-files/queue/policy/*.json`, `approved_via:
 auto-policy/v1`, `policy-approval.json`); Human Decision and Review Decision are never written. Any human decision (Approve, Skip,

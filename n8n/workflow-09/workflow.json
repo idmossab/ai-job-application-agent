@@ -31,7 +31,7 @@
             {
               "id": "54d1aa87-b386-4e67-b753-22a32411985d",
               "name": "rules",
-              "value": "{\"workflow_08_id\":\"TlqpqrYAau3iZRZe\",\"workflow_07_id\":\"SujOTptDHCnZFSPr\",\"timezone\":\"Africa/Casablanca\",\"approval_min_score\":75,\"high_priority_min_score\":75,\"email_relevant_categories\":[\"Email Marketing\",\"Email-adjacent\",\"Software Development\",\"Software-adjacent\"],\"match_classes\":[\"NEW\",\"EXISTING_UNSENT\",\"POSSIBLE_DUPLICATE\",\"MANUAL_REVIEW\"],\"excluded_classes\":[\"ALREADY_APPLIED\",\"BLOCKLISTED\",\"EXISTING_DRAFT\",\"CLOSED_OR_SKIPPED\"],\"queue_order\":[\"READY_FOR_APPROVAL\",\"HIGH_PRIORITY_REVIEW\",\"STANDARD_REVIEW\",\"ANALYSIS_ERROR\",\"EXCLUDED\"],\"verification_max_age_days\":14,\"similar_score_band\":5,\"default_profile\":\"email-marketing\"}",
+              "value": "{\"workflow_08_id\":\"TlqpqrYAau3iZRZe\",\"workflow_07_id\":\"SujOTptDHCnZFSPr\",\"timezone\":\"Africa/Casablanca\",\"approval_min_score\":75,\"high_priority_min_score\":75,\"email_relevant_categories\":[\"Email Marketing\",\"Email-adjacent\",\"Software Development\",\"Software-adjacent\"],\"match_classes\":[\"NEW\",\"EXISTING_UNSENT\",\"POSSIBLE_DUPLICATE\",\"MANUAL_REVIEW\"],\"excluded_classes\":[\"ALREADY_APPLIED\",\"BLOCKLISTED\",\"EXISTING_DRAFT\",\"CLOSED_OR_SKIPPED\"],\"queue_order\":[\"READY_FOR_APPROVAL\",\"HIGH_PRIORITY_REVIEW\",\"STANDARD_REVIEW\",\"ANALYSIS_ERROR\",\"EXCLUDED\"],\"verification_max_age_days\":14,\"similar_score_band\":5,\"default_profile\":\"email-marketing\",\"entry_level_titles\":{\"fullstack\":\"\\\\b(junior|jr|entry[\\\\s-]?level|(berufs)?einsteiger|absolvent|graduate|trainee)\"}}",
               "type": "object"
             },
             {

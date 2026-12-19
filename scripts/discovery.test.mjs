@@ -35,6 +35,8 @@ assert.equal(duplicateOf(p, job('X GmbH', D), job('Y GmbH', 'Ganz andere Aufgabe
 {
   const { bestProfile } = await import('./discovery.mjs');
   const P2 = [p, loadProfile('fullstack')];
+  for (const [t, want] of [['Junior Full Stack Developer', true], ['Softwareentwickler (m/w/d) Berufseinsteiger', true], ['Entry-Level Web Developer', true], ['Full Stack Developer', false]]) assert.equal(P2[1].re.priority.test(t), want, t);
+  assert.equal(p.re.priority.test('Junior Email Marketing Manager'), false, 'email-marketing ranking unchanged');
   const pick = (title, description) => { const b = bestProfile(P2, { title, description }); return b.rel.keep ? b.prof.profile : null; };
   assert.equal(pick('Junior Full Stack Developer (m/w/d)', 'Entwicklung mit React, TypeScript, Java Spring Boot, REST APIs, PostgreSQL.'), 'fullstack');
   assert.equal(pick('E-Mail Marketing Manager (m/w/d)', 'Versand von E-Mail-Kampagnen mit Brevo, HTML-Templates, Zustellbarkeit.'), 'email-marketing');

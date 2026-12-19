@@ -102,15 +102,16 @@ const EMAIL_RE = /^[^\s@<>()",;:]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const CLOSED = /applied|sent|interview|rejected|offer|closed|withdrawn/i;
 const ROUTE_EMAIL = 'EMAIL_APPLICATION', ROUTE_PORTAL = 'PORTAL_APPLICATION';
 // Automatic policy approval (Step 12). Never a human approval: approved_via = POLICY_VIA, Human Decision stays untouched.
-// Only verified e-mail applications: ELIGIBLE, READY_FOR_APPROVAL, score >= 85, no mandatory gaps, no warnings, no manual review.
+// Only verified e-mail applications: ELIGIBLE, READY_FOR_APPROVAL, score >= POLICY_MIN_SCORE of the profile, no mandatory gaps, no warnings, no manual review.
 // Same copy in n8n/workflow-11/build-export-plan.js, workflow-12/evaluate-route.js, workflow-14/evaluate-plan.js.
-const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = 85;
+const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = { default: 85, fullstack: 75 };
 function policyBlockers(rec) {
   const a = (rec && rec.approval) || {}, p = a.policy || {}, rv = (rec && rec.review) || {}, why = [];
   if (a.approved_via !== POLICY_VIA) return ['not an automatic policy approval'];
   if (rv.queue !== 'READY_FOR_APPROVAL') why.push('queue is ' + rv.queue);
   if (rv.matching_decision !== 'ELIGIBLE') why.push('matching decision is ' + rv.matching_decision);
-  if (!(Number(p.score) >= POLICY_MIN_SCORE)) why.push('score ' + p.score + ' is below ' + POLICY_MIN_SCORE);
+  const min = POLICY_MIN_SCORE[rec.profile_id] || POLICY_MIN_SCORE.default;
+  if (!(Number(p.score) >= min)) why.push('score ' + p.score + ' is below ' + min);
   if ((rv.missing_mandatory_qualifications || []).length) why.push('unresolved mandatory requirements');
   if (!Array.isArray(p.warnings) || p.warnings.length) why.push('unresolved warnings');
   if (rec.manual_review !== false) why.push('manual review required');

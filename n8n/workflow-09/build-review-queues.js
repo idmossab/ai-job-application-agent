@@ -103,8 +103,9 @@ function rank(records) {
   const q = Object.fromEntries(C.queue_order.map(k => [k, []]));
   // Similarly relevant = same score band; inside a band a usable verified e-mail route (EMAIL or BOTH) comes first. Thresholds are unchanged.
   const band = r => r.cv_match_score == null ? -1 : Math.floor(Number(r.cv_match_score) / C.similar_score_band), mail = r => ((r.verification || {}).channels || []).includes('EMAIL') ? 1 : 0;
+  const entry = r => { const t = (C.entry_level_titles || {})[r.profile_id]; return t && new RegExp(t, 'i').test(r.title || '') ? 1 : 0; }; // junior titles first inside a band
   for (const r of records) q[r.queue].push(r);
-  for (const k of C.queue_order) { q[k].sort((a, b) => band(b) - band(a) || mail(b) - mail(a) || (b.cv_match_score ?? -1) - (a.cv_match_score ?? -1) || (b.discovery_relevance.score ?? -1) - (a.discovery_relevance.score ?? -1) || String(a.company).localeCompare(String(b.company))); q[k].forEach((r, i) => { r.rank = i + 1; }); }
+  for (const k of C.queue_order) { q[k].sort((a, b) => band(b) - band(a) || entry(b) - entry(a) || mail(b) - mail(a) || (b.cv_match_score ?? -1) - (a.cv_match_score ?? -1) || (b.discovery_relevance.score ?? -1) - (a.discovery_relevance.score ?? -1) || String(a.company).localeCompare(String(b.company))); q[k].forEach((r, i) => { r.rank = i + 1; }); }
   return q;
 }
 function dayIn(v, tz) {
