@@ -22,6 +22,9 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")" || die 'Cannot enter the project direc
 for tool in systemctl docker curl; do
   command -v "$tool" >/dev/null || die "Missing command: $tool"
 done
+# n8n only mounts local-files; a missing folder makes its file nodes fail.
+(umask 077; mkdir -p local-files/{applications,automation/state,cvs,imports,jobs,letter-templates,logs,profiles} \
+  local-files/queue/{drafts,policy,revoked} local-files/worker/{inbox,processing,completed,failed} local-files/delivery/{drafts,prepared})
 # Let Compose parse its own .env. Never source it or print the resolved configuration.
 compose=(docker compose -f compose.yaml)
 "${compose[@]}" version >/dev/null || die 'Docker Compose is unavailable.'

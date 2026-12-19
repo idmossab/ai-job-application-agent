@@ -145,7 +145,8 @@ Not a human approval and never written into a human column. Enabled only by `aut
   facts. Export record: `approval.approved_via = "auto-policy/v1"`, `approved_at` = first decision time (kept while the facts are
   unchanged, so it is never re-exported), `approval.policy = { rule, min_score, score, sheet_fingerprint, warnings: [] }`. At most
   `auto_policy_daily_limit` (20, a ceiling, never a quota) new policy exports per UTC day. Each export also writes `queue/policy/<APP-ID>-<stamp>.json`
-  (`auto-policy-decision/v1`). A later human decision or changed facts revoke it (section 5).
+  (`auto-policy-decision/v1`). An unchanged, already exported job that WF15 has since recorded in Applications (`EXISTING_UNSENT`) stays
+  valid and is not exported again. A later human decision or changed facts revoke it (section 5).
 - **Generation**: `application-docs.mjs check|render` re-run `policyBlockers()` on the record; German spelling (hunspell `de_DE`) is
   mandatory for policy records.
 - **Documents (WF14)**: `policy-approval.json` (`policy-approval/v1`, `decision: AUTO_APPROVED`, `approval_fingerprint`, `documents_sha256`)

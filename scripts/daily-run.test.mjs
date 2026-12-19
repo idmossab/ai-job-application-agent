@@ -35,6 +35,11 @@ try {
   for (let i = 0; i < 3; i++) assert.equal(go({ services: { ok: false } }, '2026-12-20').r.status, 'failed');
   assert.deepEqual([go({}, '2026-12-20').r.status, go({}, '2026-12-20').calls], ['gave_up', []]);
   assert.match(readFileSync(join(lf, 'logs/daily-2026-12-20.log'), 'utf8'), /gave up after 3/);
+  // Rerun: a finished day runs once more in full and keeps the earlier run; an unfinished day resumes at its failed step.
+  const again = (plan, day) => { const e = exec(plan); return { r: runDay({ lf, steps, exec: e.fn, note() {}, today: day, root: T, rerun: true }), calls: e.calls }; };
+  x = again({}, '2026-12-18'); assert.deepEqual([x.r.status, x.calls.length], ['ok', 4]);
+  const st = JSON.parse(readFileSync(join(lf, 'automation/state/2026-12-18.json'), 'utf8')); assert.ok(st.done && st.previous.length === 1 && st.previous[0].steps.discovery.status === 'ok');
+  go({ discovery: { ok: false } }, '2026-12-21'); assert.deepEqual(again({}, '2026-12-21').calls, ['discovery', 'wf13-gmail-drafts', 'wf15-tracking']);
   // Production step list: drafts after the document checks, tracking always, n8n through the CLI on its own broker port, no send step.
   const names = STEPS.map(s => s.name);
   assert.ok(names.indexOf('wf14-document-review') < names.indexOf('wf12-delivery') && names.indexOf('wf12-delivery') < names.indexOf('wf13-gmail-drafts'));

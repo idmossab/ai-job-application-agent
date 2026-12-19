@@ -141,6 +141,25 @@ assert.deepEqual(p15.conflicts.map(c => c.application_id), ['APP-NEWVAC01'], 'sa
 assert.deepEqual(p15.stats, { 'Total submitted': 4, 'Waiting for response': 2, Interviews: 1, Rejections: 1, Offers: 0, 'Follow-ups due': 1, 'Response rate': 0.5, 'Interview rate': 0.25 }, 'Dashboard statistics');
 assert.throws(() => track([A('APP-TRK00001'), A('APP-TRK00001')]), /Duplicate Application IDs/);
 assert.throws(() => track([A('APP-TRK00001')], [], [{ schema: 'gmail-draft/v1' }, null]), /unreadable/);
+{ // Real drafts of policy-approved jobs are recorded once; queue scores and verified addresses reach unsent records only.
+  const XH = [...AH, 'Match Score', 'CV Profile', 'Recruiter Email'], X = (id, o = {}) => XH.map((h, i) => o[h] ?? A(id, o)[i] ?? '');
+  const QH = ['Application ID', 'Company', 'Job Title', 'Location', 'Job URL', 'Match Score', 'CV Profile', 'Verified Application Email'];
+  const Q = [['APP-TRK00001', 'F', 'R', 'B', 'u', 83, 'email-marketing', 'jobs@fiktiv.example'], ['APP-TRK00002', 'F', 'R', 'B', 'u', 50, 'fullstack', 'x@fiktiv.example'], ['APP-TRK00003', 'F', 'R', 'B', 'u', 40, '', 'new@fiktiv.example'], ['APP-DRAFT001', 'Neu GmbH', 'Dev', 'Köln', 'https://syn.example/n', 91, 'fullstack', 'hr@neu.example']];
+  const draft = { schema: 'gmail-draft/v1', source: 'REAL', verified: true, application_id: 'APP-DRAFT001', version: 'v1', to: 'hr@neu.example' };
+  const go = (apps, drafts = [draft], docs = []) => run(code('15', 'Build Tracking Plan'), { Configuration: J(cfg('15')), 'Sent Check Items': J({ none: true }),
+    'Read Sheets': J({ valueRanges: [{ range: 'Applications!A1:Z9', values: [XH, ...apps] }, { range: "'Document Review'!A1:K9", values: [DH, ...docs] }, { range: "'Review Queue'!A1:H9", values: [QH, ...Q] }, { range: 'Settings!A1:B2', values: [['Setting', 'Value'], ['Follow-up After Days', 7]] }] }),
+    'Read Draft Ledger': drafts.map(() => ({ json: {}, binary: { data: {} } })), 'Parse Draft Ledger': drafts.map(d => ({ json: { data: d } })) })[0].json;
+  const apps = [X('APP-TRK00001', { 'Match Score': 4.3 }), X('APP-TRK00002', { 'Application Status': 'Applied', 'Applied Date': TODAY - 2, 'Match Score': 3, 'Tracking Status': 'Applied' }), X('APP-TRK00003', { 'Recruiter Email': 'old@fiktiv.example', Notes: 'mine' })];
+  const p = go(apps), s1 = set(p, 'APP-TRK00001'), s3 = set(p, 'APP-TRK00003'), n = set(p, 'APP-DRAFT001');
+  assert.deepEqual([s1['Match Score'], s1['CV Profile'], s1['Recruiter Email']], [83, 'email-marketing', 'jobs@fiktiv.example']);
+  assert.ok(!['Match Score', 'CV Profile', 'Recruiter Email'].some(c => c in set(p, 'APP-TRK00002')), 'submitted record untouched');
+  assert.ok(!('Recruiter Email' in s3) && !('Notes' in s3)); assert.match(s3['Tracking Alert'], /differs: new@fiktiv/);
+  assert.deepEqual([n.Company, n['Match Score'], n['Recruiter Email'], n['Tracking Status'], n['Delivery Channel'], n['Application Status'], n['Applied Date'] || ''], ['Neu GmbH', 91, 'hr@neu.example', 'Draft Created', 'EMAIL', 'Ready - awaiting approval', '']);
+  // Written once: the next run plans nothing, also when its documents were rejected later; a human Skip or a TEST draft adds nothing.
+  const stored = XH.map(h => n[h] ?? ''), rest = apps.map((a, i) => XH.map((h, k) => set(p, a[0])[h] ?? a[k])), rejectedDoc = DH.map(h => ({ 'Application ID': 'APP-DRAFT001', 'Validation Status': 'REJECTED: x', 'Review Decision': 'Pending' })[h] ?? '');
+  assert.equal(go([...rest, stored], [draft], [rejectedDoc]).patches.length, 0, 'idempotent');
+  assert.ok(!go(apps, [{ ...draft, source: 'TEST' }]).patches.some(x => x.create)); assert.ok(!go(apps, [draft], [rejectedDoc.map(v => v === 'Pending' ? 'Skip' : v)]).patches.some(x => x.create));
+}
 for (const k of Object.keys(p15.stats)) assert.ok(code('15', 'Layout Plan').includes(`'${k}'`), `Dashboard formula for ${k}`);
 
 // 8. Records exported by WF11 carry fingerprints the Node gate reproduces.

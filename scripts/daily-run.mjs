@@ -3,6 +3,7 @@
 // document checks -> delivery records -> Gmail DRAFTS -> tracking. Never sends: the human clicks Send in Gmail.
 //
 //   node scripts/daily-run.mjs run      started by the systemd user timer (hourly); does nothing when disabled or already done today
+//   node scripts/daily-run.mjs rerun    one more full cycle today; ledgers, counters and duplicate guards stay, so limits still apply
 //   node scripts/daily-run.mjs status   today's state
 //
 // Safety: runs only when $LOCAL_FILES/automation/config.json has "enabled": true. One run at a time (lock with pid; a stale lock
@@ -21,9 +22,9 @@ const n8n = (id, name, timeoutMin = 30) => ({ name, n8n: id, cmd: ['docker', 'ex
 export const STEPS = [
   { name: 'services', cmd: ['bash', 'start.sh', '--no-open'], timeoutMin: 10 },
   { name: 'discovery', cmd: [process.execPath, 'scripts/job-pilot.mjs'], timeoutMin: 30 },
-  { name: 'verification', cmd: [process.execPath, 'scripts/employer-verification.mjs', 'verify'], timeoutMin: 30 },
+  { name: 'verification', cmd: [process.execPath, 'scripts/employer-verification.mjs', 'verify'], timeoutMin: 60 }, // own crawl budget 45 min
   n8n('z3QbqM94nYcK2lG1', 'wf10-review-queue', 60),     // runs WF09 (WF08 duplicates/blocklist, WF07 Ollama matching: ~1-2 min per job; published sub-workflows)
-  n8n('pQ9mY6IwhcJ7NHhk', 'wf11-export'),               // human approvals + automatic policy -> worker inbox
+  n8n('pQ9mY6IwhcJ7NHhk', 'wf11-export', 60),             // human approvals + automatic policy -> worker inbox
   { name: 'worker', cmd: [process.execPath, 'scripts/claude-worker.mjs', 'once'], timeoutMin: 25, repeat: 4 }, // one batch (max 5 jobs) per call: 4 x 5 = daily max 20
   n8n('X3KUqP2LfFTC4m0v', 'wf14-document-review'),      // Document Review tab + policy-approval.json
   n8n('AmDk7JMOHp6nAktX', 'wf12-delivery'),             // delivery records
@@ -36,7 +37,7 @@ const readJson = (p, d) => { try { return JSON.parse(readFileSync(p, 'utf8')); }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 function defaultExec(step, { root, logDir }) {
-  const r = spawnSync(step.cmd[0], step.cmd.slice(1), { cwd: root, encoding: 'utf8', timeout: step.timeoutMin * 60000, killSignal: 'SIGTERM', maxBuffer: 64 << 20 });
+  const r = spawnSync(step.cmd[0], step.cmd.slice(1), { cwd: root, encoding: 'utf8', timeout: step.timeoutMin * 60000, killSignal: 'SIGTERM', maxBuffer: 512 << 20 });
   const out = (r.stdout || '') + (r.stderr ? '\n[stderr]\n' + r.stderr : '');
   writeFileSync(join(logDir, `${step.name}.out`), out, { mode: 0o600 });
   return { ok: r.status === 0 && !r.error, code: r.status, error: r.error ? r.error.message : null, stdout: r.stdout || '' };
@@ -57,7 +58,7 @@ export function notify(title, body) {
   spawnSync('notify-send', ['--app-name=Job Agent', title, body], { timeout: 5000 });
 }
 
-export function runDay({ lf = process.env.LOCAL_FILES || join(ROOT, 'local-files'), steps = STEPS, exec = defaultExec, note = notify, today = day(), root = ROOT } = {}) {
+export function runDay({ lf = process.env.LOCAL_FILES || join(ROOT, 'local-files'), steps = STEPS, exec = defaultExec, note = notify, today = day(), root = ROOT, rerun = false } = {}) {
   const auto = join(lf, 'automation'), cfg = readJson(join(auto, 'config.json'), {});
   mkdirSync(join(lf, 'logs', 'runs', today), { recursive: true, mode: 0o700 }); mkdirSync(join(auto, 'state'), { recursive: true, mode: 0o700 });
   const logFile = join(lf, 'logs', `daily-${today}.log`), log = m => { const l = `${new Date().toISOString()} ${m}`; appendFileSync(logFile, l + '\n', { mode: 0o600 }); console.log(l); };
@@ -73,6 +74,11 @@ export function runDay({ lf = process.env.LOCAL_FILES || join(ROOT, 'local-files
   const stateFile = join(auto, 'state', `${today}.json`), state = readJson(stateFile, { day: today, attempts: 0, steps: {} });
   const save = () => writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
   try {
+    if (rerun) {
+      (state.previous ||= []).push({ attempts: state.attempts, done: !!state.done, steps: state.steps });
+      if (state.done) state.steps = {}; // an unfinished day resumes at its failed step
+      state.done = false; state.attempts = 0; save(); log('rerun requested: earlier run kept under "previous"');
+    }
     if (state.done) { log('today already completed'); return { status: 'done' }; }
     if (state.attempts >= MAX_ATTEMPTS) { log(`gave up after ${MAX_ATTEMPTS} failed attempts today; fix the cause and delete ${stateFile} to retry`); return { status: 'gave_up' }; }
     state.attempts++; save();
@@ -107,7 +113,7 @@ export function runDay({ lf = process.env.LOCAL_FILES || join(ROOT, 'local-files
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [cmd] = process.argv.slice(2);
-  if (cmd === 'run') process.exitCode = ['ok', 'disabled', 'locked', 'done'].includes(runDay().status) ? 0 : 1;
+  if (cmd === 'run' || cmd === 'rerun') process.exitCode = ['ok', 'disabled', 'locked', 'done'].includes(runDay({ rerun: cmd === 'rerun' }).status) ? 0 : 1;
   else if (cmd === 'status') console.log(JSON.stringify(readJson(join(process.env.LOCAL_FILES || join(ROOT, 'local-files'), 'automation', 'state', `${day()}.json`), { day: day(), not_started: true }), null, 2));
-  else { console.error('usage: daily-run.mjs run | status'); process.exitCode = 2; }
+  else { console.error('usage: daily-run.mjs run | rerun | status'); process.exitCode = 2; }
 }

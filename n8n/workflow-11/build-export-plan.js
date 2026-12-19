@@ -234,7 +234,9 @@ function evaluate(id, row) {
       // Language gaps are advisory for every profile: recorded for the human, never a policy blocker.
       language_warnings: (base.review_reasons || []).filter(x => LANG_ADVISORY.test(String(x))),
       warnings: (base.review_reasons || []).filter(x => !/^ELIGIBLE with score \d+$/.test(String(x)) && !LANG_ADVISORY.test(String(x))).concat(base.within_daily_capacity === false ? ['outside daily capacity'] : []) };
-    const why = policyBlockers(rec).map(x => 'automatic policy: ' + x);
+    // Workflow 15 records a drafted application in the Applications sheet; that own record must not revoke its unchanged, exported approval.
+    const own = rec.duplicate_status === 'EXISTING_UNSENT' && prior && prior.approved_at === at;
+    const why = policyBlockers(own ? Object.assign({}, rec, { duplicate_status: 'NEW' }) : rec).map(x => 'automatic policy: ' + x);
     if (!r.length && !why.length && !(prior && prior.approved_at === at) && policyLeft <= 0) why.push('automatic policy: daily automatic limit (' + policyLimit + ') reached; next run');
     if (r.length || why.length) return r.concat(why); // early gate failures first, then every policy blocker
     if (!(prior && prior.approved_at === at)) policyLeft--;

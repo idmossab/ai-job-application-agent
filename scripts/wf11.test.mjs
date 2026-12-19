@@ -326,6 +326,12 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   assert.equal(route12(true, [docRow('Skip')]).document_review_status, 'NOT_APPROVED_IN_SHEET', 'Document Review decision wins');
   const pres = plan14({ ...dPol, existing_policy: w14p[0].json }, [docRow('Skip')]).writes;
   assert.deepEqual([pres[0].kind, pres[0].json.decision], ['REVOKE', 'REVOKED'], 'policy approval revoked when a human decides otherwise');
+  // Workflow 15 recorded the drafted job in Applications: "already known" neither revokes nor repeats its export, and never qualifies a job on its own.
+  const known = JSON.parse(JSON.stringify(summary));
+  for (const j of Object.values(known.queues).flat()) if (/^APP-POL000[15]$/.test(j.application_id)) j.duplicate_check = 'EXISTING_UNSENT';
+  s = wf11(known, { auto: true, limit: 20 });
+  assert.ok(!s.revocations.some(x => x.application_id === 'APP-POL0001')); assert.deepEqual(polIds(s), []);
+  assert.match(s.stats.auto_policy.not_qualified.find(x => x.application_id === 'APP-POL0005').reasons.join(), /duplicate status is EXISTING_UNSENT/);
   human('APP-POL0001', 'Skip'); wf10(summary);
   p12 = route12(true, [docRow('Pending')]);
   assert.equal(p12.route, 'REJECTED'); assert.match(p12.reasons.join(), /overrides the automatic policy/);

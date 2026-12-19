@@ -539,9 +539,9 @@ async function main(argv) {
   const linksFile = join(ROOT, 'local-files/jobs/employer-links.json'); // optional, human-maintained: { "APP-..": ["https://..."] }
   const links = existsSync(linksFile) ? JSON.parse(readFileSync(linksFile, 'utf8')) : {};
   // Cache (Step 12D): a record of the same vacancy under the same rules younger than VERIFY_CACHE_DAYS (3) is reused, and a
-  // run stops crawling after VERIFY_BUDGET_MIN (20) so the daily step stays inside its timeout; jobs not reached stay unchecked.
+  // run stops crawling after VERIFY_BUDGET_MIN (45) so the daily step stays inside its timeout; jobs not reached stay unchecked.
   const rulesSha = sha(readFileSync(join(ROOT, 'config/verification/rules.json')));
-  const cacheDays = Number(process.env.VERIFY_CACHE_DAYS ?? 3), budgetMs = Number(process.env.VERIFY_BUDGET_MIN ?? 20) * 60000, t0 = Date.now();
+  const cacheDays = Number(process.env.VERIFY_CACHE_DAYS ?? 3), budgetMs = Number(process.env.VERIFY_BUDGET_MIN ?? 45) * 60000, t0 = Date.now();
   const old = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null;
   const cached = new Map(old?.rules_sha256 === rulesSha ? old.records.map((r) => [r.application_id, r]) : []);
   const fresh = (job) => { const r = cached.get(job.application_id); return r && sameVacancy(r, job) && Date.now() - Date.parse(r.verified_at) < (r.status === 'NOT_FOUND' ? 7 : r.status === 'UNREACHABLE' ? 1 : cacheDays) * 864e5 ? r : null; }; // a site that was read and lacks the vacancy can wait; an outage cannot

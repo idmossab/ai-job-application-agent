@@ -168,7 +168,7 @@ node scripts/wf11.test.mjs             # WF09 -> WF10 -> WF11 -> worker -> WF12,
 | 12 | Validates generated documents, routes EMAIL / PORTAL, writes the delivery ledger |
 | 13 | Gmail **drafts** for EMAIL applications only (never sends), max 20 new per day (a ceiling, never a quota). Right before Gmail it re-reads the live Applications and Blocklist sheets: submitted, answered, closed, blocklisted or already-applied vacancies are never drafted; an unverifiable sheet stops the run |
 | 14 | Document Review tab: final human document approval (`document-approval.json`); automatic policy approval (`policy-approval.json`) for policy jobs; submitted applications keep their approval as history (`SUBMITTED`) |
-| 15 | Application Tracking: submission confirmations, Gmail Sent detection (read-only `gmail.metadata`), responses, follow-up dates, Dashboard statistics |
+| 15 | Application Tracking: submission confirmations, Gmail Sent detection (read-only `gmail.metadata`), responses, follow-up dates, Dashboard statistics. Adds an application once its documents are approved or its Gmail draft exists (`Draft Created`), and copies score, CV profile and (if empty) the verified address from the Review Queue to unsent records |
 
 Shared helpers are copied into several Code nodes (n8n cannot import); `n8n-workflows.test.mjs` fails when copies differ.
 Raw exports and import files stay in `local-files/n8n/` (git-ignored). Nothing in this repository sends email.
@@ -240,7 +240,7 @@ sets Response Status = Response Received.
 
 Runs: one at a time (lock), finished steps are skipped on the next tick (resume after shutdown or crash), at most 3 failing runs per day,
 desktop notification on failure and "N new Gmail drafts ready". Logs: `local-files/logs/daily-<date>.log`, raw step output in
-`local-files/logs/runs/<date>/`. State: `node scripts/daily-run.mjs status`.
+`local-files/logs/runs/<date>/`. State: `node scripts/daily-run.mjs status`; one more cycle today: `… rerun`.
 
 Permissions (least privilege):
 - Gmail drafts (WF13, existing credential): `gmail.compose`.
@@ -265,7 +265,7 @@ version. WF07, WF08 and WF09 (manual and sub-workflow triggers only, nothing sch
 re-import of one of them run `docker exec ai-job-agent-n8n n8n publish:workflow --id=<id>` again (`automation.mjs status`
 preflight reports a stale or missing publish). Daily ceilings: 20 automatic approvals (WF11), 20 delivery records (WF12),
 20 Gmail drafts (WF13), worker 4 batches x 5 jobs; ceilings, never quotas. Employer verification reuses a record of the
-same vacancy for 3 days (`VERIFY_CACHE_DAYS`) and stops crawling after 20 minutes (`VERIFY_BUDGET_MIN`).
+same vacancy for 3 days (`VERIFY_CACHE_DAYS`) and stops crawling after 45 minutes (`VERIFY_BUDGET_MIN`).
 
 Stop at any time: `node scripts/automation.mjs disable` (all switches back to safe values) and/or
 `systemctl --user disable --now job-agent-daily.timer`. Production values (repo always keeps the safe ones; `n8n-sync build`

@@ -4,6 +4,7 @@
 // System output: Tracking Status, Delivery Channel, Tracking Alert, Tracking Key; empty dates are filled once.
 // Application Status keeps its existing vocabulary (dropdown, Dashboard, Workflow 08) and changes only after a confirmed submission,
 // an outcome or a withdrawal. Drafts, approvals and prepared documents appear in Tracking Status only.
+// Unsent records also take Match Score, CV Profile and (only when empty) the verified e-mail address from the Review Queue.
 const NEW_COLS = ['Tracking Status', 'Delivery Channel', 'Submission Confirmation', 'Last Response Date', 'Tracking Alert', 'Tracking Key'];
 const CONFIRM = { 'Submitted by Email': 'EMAIL', 'Submitted via Portal': 'PORTAL' };
 const OUTCOME = { 'Response Received': 'Applied', Interview: 'Interview', Rejected: 'Rejected', 'Offer Received': 'Offer', Withdrawn: 'Closed' };
@@ -12,7 +13,8 @@ const SENT_STATES = ['Applied', 'Response Received', 'Interview', 'Rejected', 'O
 const isDate = v => typeof v === 'number' && v > 0;
 const iso = n => new Date(Math.round((n - 25569) * 864e5)).toISOString().slice(0, 10);
 
-function derive(row, fact, ctx) {
+const MAIL = /^[^\s@,;]+@[^\s@,;]+\.[a-z]{2,}$/i;
+function derive(row, fact, ctx, review) {
   const g = c => row[c] === undefined || row[c] === null ? '' : row[c], s = c => String(g(c)).trim();
   const set = {}, alerts = [], put = (c, v) => { if (g(c) !== v) set[c] = v; };
   const k = s('Tracking Key').split('|'), num = v => v === undefined || v === '' ? '' : Number(v);
@@ -54,6 +56,11 @@ function derive(row, fact, ctx) {
     else if (isDate(follow) && follow <= ctx.today) { tracking = 'Follow-up Required'; alerts.unshift(follow < ctx.today ? 'OVERDUE: follow-up since ' + iso(follow) : 'Follow-up due today'); }
   }
   if (follow !== auto) auto = '';
+  if (review && !sub && !closed) {
+    for (const c of ['Match Score', 'CV Profile']) if (c in row && String(review[c] ?? '').trim() !== '') put(c, review[c]);
+    const mail = String(review['Verified Application Email'] || '').trim(), old = s('Recruiter Email');
+    if (MAIL.test(mail) && 'Recruiter Email' in row) { if (!old) put('Recruiter Email', mail); else if (old.toLowerCase() !== mail.toLowerCase()) alerts.push('Verified application e-mail differs: ' + mail); }
+  }
   let channel = s('Delivery Channel');
   if (sub) channel = confirmed || channel || (/Gmail draft .*sent manually/i.test(s('Notes')) ? 'EMAIL' : '');
   else if (fact && !closed) channel = fact.channel;
@@ -72,6 +79,14 @@ function factsOf(docRows, drafts) {
     const channel = { EMAIL_APPLICATION: 'EMAIL', PORTAL_APPLICATION: 'PORTAL' }[r['Delivery Method']];
     if (!channel) continue;
     facts.set(id, { channel, approved: dec === 'Approve', row: r, status: channel === 'EMAIL' && drafted.has(id + '|' + r['Document Version']) ? 'Draft Created' : channel === 'PORTAL' && dec === 'Approve' ? 'Awaiting Portal Submission' : 'Documents Ready' });
+  }
+  // A real draft is a fact of its own: policy-approved documents stay undecided (Pending), and a later document change does not undo the draft.
+  for (const d of drafts) {
+    if (!d || d.schema !== 'gmail-draft/v1' || d.source !== 'REAL' || d.verified !== true) continue;
+    const row = docRows.filter(r => r['Application ID'] === d.application_id).pop(), f = facts.get(d.application_id);
+    if (f) { if (f.status === 'Draft Created') f.approved = true; continue; }
+    if (row && !['', 'Pending', 'Approve'].includes(String(row['Review Decision'] || '').trim())) continue; // a human Skip wins
+    facts.set(d.application_id, { channel: 'EMAIL', approved: true, row: { ...row, 'Recipient Email': d.to }, status: 'Draft Created' });
   }
   return facts;
 }
@@ -111,25 +126,25 @@ const tidy = x => { const a = x.slice(); while (a.length && a[a.length - 1] === 
 const norm = v => String(v || '').trim().toLowerCase().replace(/\/+$/, '');
 
 function planTracking(apps, docs, queue, drafts, ctx) {
-  const rows = toRows(apps), facts = factsOf(toRows(docs), drafts), ids = rows.map(r => String(r['Application ID'] || '').trim()), used = ids.filter(Boolean);
+  const rows = toRows(apps), rq = new Map(toRows(queue).map(r => [String(r['Application ID']), r])), facts = factsOf(toRows(docs), drafts), ids = rows.map(r => String(r['Application ID'] || '').trim()), used = ids.filter(Boolean);
   if (new Set(used).size !== used.length) throw new Error('Duplicate Application IDs in the Applications sheet: nothing planned.');
   const patches = [], after = [], conflicts = [];
   rows.forEach((row, i) => {
     if (!ids[i]) return;
-    const g = ctx.gmail && ctx.gmail.get(ids[i]), eff = g ? withGmail(row, g) : row, d = derive(eff, facts.get(ids[i]), ctx);
+    const g = ctx.gmail && ctx.gmail.get(ids[i]), eff = g ? withGmail(row, g) : row, d = derive(eff, facts.get(ids[i]), ctx, rq.get(ids[i]));
     for (const c of ['Submission Confirmation', 'Applied Date', 'Response Status', 'Last Response Date']) if (eff[c] !== row[c] && !(c in d.set)) d.set[c] = eff[c];
     if (g && g.bounced) d.set['Tracking Alert'] = ['Delivery failure (bounce) in Gmail: check the address', d.set['Tracking Alert'] ?? row['Tracking Alert']].filter(Boolean).join('; ');
     if (Object.keys(d.set).length) patches.push({ id: ids[i], company: row.Company, create: false, set: d.set, expect: JSON.stringify(tidy(apps[i + 1])) });
     after.push({ ...row, ...d.set });
   });
-  // A newly discovered application is recorded once, when its documents are approved.
-  const rq = new Map(toRows(queue).map(r => [String(r['Application ID']), r]));
+  // A newly discovered application is recorded once, when its documents are approved or its Gmail draft exists.
   for (const [id, f] of facts) {
     if (ids.includes(id) || !f.approved) continue;
-    const q = rq.get(id) || {}, url = f.row['Application URL'];
-    const same = after.find(r => (url && norm(r['Job URL']) === norm(url)) || (norm(r.Company) === norm(f.row.Company) && norm(r['Job Title']) === norm(f.row['Job Title']) && norm(r.Location) === norm(q.Location)));
-    if (!/^APP-[A-Z0-9]{8,}$/.test(id) || same) { conflicts.push({ application_id: id, reason: same ? 'same vacancy already recorded as ' + same['Application ID'] : 'invalid Application ID' }); continue; }
-    const base = { 'Application ID': id, Company: f.row.Company, 'Job Title': f.row['Job Title'], Location: q.Location || '', 'Job URL': url, 'Recruiter Email': f.row['Recipient Email'] || '', 'Application Channel': f.channel === 'EMAIL' ? 'E-mail (verified)' : 'Employer portal', 'Application Status': 'Ready - awaiting approval', 'Cover Letter Path': f.row['Cover Letter Path'] || '' };
+    const q = rq.get(id) || {}, url = f.row['Application URL'] || q['Job URL'] || '', company = f.row.Company || q.Company, title = f.row['Job Title'] || q['Job Title'];
+    const same = after.find(r => (url && norm(r['Job URL']) === norm(url)) || (norm(r.Company) === norm(company) && norm(r['Job Title']) === norm(title) && norm(r.Location) === norm(q.Location)));
+    if (!/^APP-[A-Z0-9]{8,}$/.test(id) || !company || !title || same) { conflicts.push({ application_id: id, reason: same ? 'same vacancy already recorded as ' + same['Application ID'] : 'invalid Application ID, company or title' }); continue; }
+    const base = { 'Application ID': id, Company: company, 'Job Title': title, Location: q.Location || '', 'Job URL': url, 'Recruiter Email': f.row['Recipient Email'] || '', 'Application Channel': f.channel === 'EMAIL' ? 'E-mail (verified)' : 'Employer portal', 'Application Status': 'Ready - awaiting approval', 'Cover Letter Path': f.row['Cover Letter Path'] || '' };
+    for (const c of ['Match Score', 'CV Profile']) if ((apps[0] || []).includes(c) && String(q[c] ?? f.row[c] ?? '') !== '') base[c] = q[c] ?? f.row[c];
     const row = { ...base, ...derive(base, f, ctx).set };
     patches.push({ id, company: base.Company, create: true, set: row }); after.push(row);
   }
