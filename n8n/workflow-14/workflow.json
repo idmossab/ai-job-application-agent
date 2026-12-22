@@ -746,8 +746,7 @@
       ],
       "parameters": {
         "jsCode": "@file:validate-sync.js"
-      },
-      "executeOnce": true
+      }
     },
     {
       "id": "5f053386-6c47-43bd-947c-84408b17d60a",
