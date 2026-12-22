@@ -4,6 +4,7 @@ services:
     image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:?set in .env}
     container_name: ai-job-agent-n8n
     restart: unless-stopped
+    dns: [1.1.1.1, 8.8.8.8] # router DNS (192.168.1.1) intermittently fails lookups (EAI_AGAIN)
     ports:
       - "127.0.0.1:5678:5678" # localhost only, never on the LAN
     environment:
