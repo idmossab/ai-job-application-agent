@@ -2,7 +2,9 @@
 // Source: the latest cached matching results in the Review Queue tab (no new matching). Human cells are only read here.
 const COLS = ['Application ID', 'Company', 'Job Title', 'Score', 'Job URL', 'Manual Email', 'Evidence URL', 'Application Instructions', 'Verification Decision', 'Status'];
 const CONFIRMED = 'Confirmed - email application allowed', MAX_AGE_DAYS = 14; // same age limit as automatic verification (Workflow 09)
-const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = { default: 85, fullstack: 75 };
+// Tracking Status values of a finished application (Workflow 15): its confirmation is never handed on again.
+const FINISHED = ['Draft Created', 'Applied', 'Response Received', 'Interview', 'Rejected', 'Offer Received', 'Follow-up Required'];
+const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = { default: 75, fullstack: 75 };
 const str = v => String(v ?? '').trim(), norm = v => str(v).toLowerCase();
 const toRows = v => { const [h, ...b] = v && v.length ? v : [[]]; return b.map(x => Object.fromEntries(h.map((c, i) => [c, x[i] ?? '']))); };
 const gone = q => /^(Stale|Unavailable)/.test(str(q['Preparation Status']));
@@ -39,7 +41,7 @@ function plan(tab, queue, apps, previous, nowIso) {
     if (count.get(id) > 1) status = 'Two rows have this Application ID: delete one';
     else {
       const why = decision === CONFIRMED ? problem(row) : null, done = tracked.get(id);
-      if (decision === CONFIRMED && !why) {
+      if (decision === CONFIRMED && !why && !FINISHED.includes(done)) {
         const rec = { application_id: id, company: str(row.Company), title: str(row['Job Title']), email: str(row['Manual Email']), evidence_url: str(row['Evidence URL']), instructions: str(row['Application Instructions']) };
         const was = old.get(id), same = was && Object.keys(rec).every(k => was[k] === rec[k]);
         records.push({ ...rec, confirmed_at: same ? was.confirmed_at : nowIso });
@@ -63,8 +65,7 @@ function plan(tab, queue, apps, previous, nowIso) {
     if (str(row.Status) !== status) set.Status = status;
     if (Object.keys(set).length) patches.push({ id, row: i + 1, set, expect: JSON.stringify(tab[i + 1].slice(0, head.indexOf('Status'))) });
   });
-  for (const [id, q] of rq) if (!count.has(id) && suitable(q) && !verifiedMail(q) && !tracked.get(id) &&
-    !(str(q['Human Decision']) === 'Approve' && /PORTAL/.test(str(q['Available Channels'])))) { // approved for the portal: already on its way
+  for (const [id, q] of rq) if (!count.has(id) && suitable(q) && !verifiedMail(q) && !tracked.get(id)) {
     open.push(id);
     const typed = str(q['Verified Application Email']);
     patches.push({ id, create: true, set: { 'Application ID': id, Company: q.Company, 'Job Title': q['Job Title'], Score: q['Match Score'], 'Job URL': q['Job URL'], ...(typed ? { 'Manual Email': typed } : {}),

@@ -272,12 +272,12 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   assert.equal(routed['APP-CHB0001'].route, 'PORTAL_APPLICATION', JSON.stringify(routed['APP-CHB0001'].reasons));
   assert.deepEqual(routed['APP-CHP0001'].warnings.filter(w => /add them manually/.test(w)), [], 'certificates delivered in the combined PDF');
 
-  // Step 12 automatic policy: an undecided verified-EMAIL job (ELIGIBLE, score >= 85, no gaps, no warnings) is exported as
-  // auto-policy/v1 without touching the human columns; score 84, mandatory gaps and portal-only stay for a human; a human Skip wins.
+  // Step 12 automatic policy: an undecided verified-EMAIL job (ELIGIBLE, score >= 75, no gaps, no warnings) is exported as
+  // auto-policy/v1 without touching the human columns; score 74, mandatory gaps and portal-only stay for a human; a human Skip wins.
   human('APP-Z00001', 'Skip'); // keeps the next scenario's human approval separate
   const spell = join(T, 'spell.sh'); writeFileSync(spell, '#!/bin/sh\ncat >/dev/null\n', { mode: 0o755 }); process.env.SPELL_BIN = spell; // no German dictionary in tests
   mkdirSync(join(LF, 'queue/policy'), { recursive: true });
-  Object.assign(specs, { 'APP-POL0001': { lang: ['German C1 required, profile has B1'] }, 'APP-POL0002': { score: 84 }, 'APP-POL0003': { route: 'PORTAL' }, 'APP-POL0004': { missing: ['Führerschein Klasse B'] }, 'APP-POL0005': {} });
+  Object.assign(specs, { 'APP-POL0001': { lang: ['German C1 required, profile has B1'] }, 'APP-POL0002': { score: 74 }, 'APP-POL0003': { route: 'PORTAL' }, 'APP-POL0004': { missing: ['Führerschein Klasse B'] }, 'APP-POL0005': {} });
   summary = wf09(specs);
   wf10(summary);
   const polIds = x => x.batches.flatMap(b => b.application_ids).filter(id => id.startsWith('APP-POL'));
@@ -286,7 +286,7 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   assert.deepEqual(polIds(s), ['APP-POL0001'], JSON.stringify(s.stats.auto_policy)); // a language gap is advisory: still automatic
   assert.match(row('APP-POL0001')['Review Reasons'], /Language warning \(advisory, profile levels unchanged\): German C1 required, profile has B1/, 'visible in the sheet');
   const nq = Object.fromEntries(s.stats.auto_policy.not_qualified.map(x => [x.application_id, x.reasons.join('; ')]));
-  assert.match(nq['APP-POL0005'], /daily automatic limit/); assert.match(nq['APP-POL0002'], /score 84 is below 85/);
+  assert.match(nq['APP-POL0005'], /daily automatic limit/); assert.match(nq['APP-POL0002'], /score 74 is below 75/);
   // Every undecided job reports why, early gate failures together with the policy blockers.
   assert.match(nq['APP-POL0003'], /delivery channel: EMAIL is not available/); assert.match(nq['APP-POL0004'], /queue is .*; .*unresolved mandatory requirements/);
   const seen = new Set([...Object.keys(nq), ...polIds(s)]);

@@ -21,6 +21,8 @@ const requests = [
   { setBasicFilter: { filter: { range: all(0, COLS.length, 0) } } },
   { setDataValidation: { range: all(8, 9), rule: { condition: { type: 'ONE_OF_LIST', values: ['Pending', 'Confirmed - email application allowed', 'No email application', 'Skip'].map(v => ({ userEnteredValue: v })) }, strict: true, showCustomUi: true } } },
   { addConditionalFormatRule: { index: 0, rule: { ranges: [all(5, 9)], booleanRule: { condition: { type: 'CUSTOM_FORMULA', values: [{ userEnteredValue: '=$I2="Pending"' }] }, format: { backgroundColorStyle: rgb(255, 251, 234) } } } } },
+  // finished (Draft Created or submitted, Tracking Status of Workflow 15): whole row green, added last at index 0 so it wins over Pending
+  { addConditionalFormatRule: { index: 0, rule: { ranges: [all(0, COLS.length)], booleanRule: { condition: { type: 'CUSTOM_FORMULA', values: [{ userEnteredValue: '=REGEXMATCH($J2, "^(Draft Created|Applied|Response Received|Interview|Rejected|Offer Received|Follow-up Required)$")' }] }, format: { backgroundColorStyle: rgb(217, 234, 211) } } } } },
   ...WIDTHS.map((w, i) => ({ updateDimensionProperties: { range: { sheetId: SID, dimension: 'COLUMNS', startIndex: i, endIndex: i + 1 }, properties: { pixelSize: w }, fields: 'pixelSize' } }))
 ];
 if (JSON.stringify(requests).match(/"sheetId":(\d+)/g).some(m => Number(m.split(':')[1]) !== SID)) throw new Error('Setup request touches another tab: stopped.');

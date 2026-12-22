@@ -184,9 +184,9 @@ const pol = (o = {}, p = {}, rv = {}) => ({ manual_review: false, duplicate_stat
   review: { queue: 'READY_FOR_APPROVAL', matching_decision: 'ELIGIBLE', missing_mandatory_qualifications: [], application_method: 'E-Mail to the verified employer address (verification 0123456789ab) | attachments: cover_letter, cv | rules: none', ...rv },
   approval: { approved_via: POLICY_VIA, policy: { score: 85, warnings: [], sheet_fingerprint: 'fp2-' + '0'.repeat(24), ...p } } });
 assert.deepEqual(policyBlockers(pol()), []);
-// Minimum score per profile: fullstack 75, everything else 85.
-for (const [profile_id, score, n] of [['fullstack', 75, 0], ['fullstack', 74, 1], ['email-marketing', 84, 1], ['email-marketing', 85, 0], [undefined, 84, 1]]) assert.equal(policyBlockers(pol({ profile_id }, { score })).length, n, profile_id + ' ' + score);
-const blocked = [pol({}, { score: 84 }), pol({}, { warnings: ['Potential duplicate within this batch'] }), pol({}, { warnings: undefined }), pol({ manual_review: true }), pol({ duplicate_status: 'EXISTING_UNSENT' }),
+// Minimum score per profile: 75 for every profile.
+for (const [profile_id, score, n] of [['fullstack', 75, 0], ['fullstack', 74, 1], ['email-marketing', 74, 1], ['email-marketing', 75, 0], [undefined, 74, 1]]) assert.equal(policyBlockers(pol({ profile_id }, { score })).length, n, profile_id + ' ' + score);
+const blocked = [pol({}, { score: 74 }), pol({}, { warnings: ['Potential duplicate within this batch'] }), pol({}, { warnings: undefined }), pol({ manual_review: true }), pol({ duplicate_status: 'EXISTING_UNSENT' }),
   pol({}, {}, { queue: 'HIGH_PRIORITY_REVIEW' }), pol({}, {}, { matching_decision: 'MANUAL REVIEW' }), pol({}, {}, { missing_mandatory_qualifications: ['B2'] }),
   pol({}, {}, { application_method: 'Employer portal (verification 0123456789ab) | attachments: cover_letter, cv | rules: none' }), pol({}, { sheet_fingerprint: '' })];
 blocked.forEach((r, i) => assert.equal(policyBlockers(r).length, 1, 'policy case ' + i + ': ' + policyBlockers(r)));

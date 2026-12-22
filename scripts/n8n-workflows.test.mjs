@@ -334,7 +334,7 @@ assert.equal(lib11(rec), nodeApproval(rec));
   const go = (tab, queue, { apps = [], prev } = {}) => run(code('16', 'Build Plan'), { 'Read Sheets': J({ valueRanges: [{ range: "'Email Verification'!A1:J9", values: [H, ...tab] }, { range: "'Review Queue'!A1:Z9", values: [QH, ...queue] }, { range: 'Applications!A1:Z9', values: [['Application ID', 'Tracking Status'], ...apps] }] }),
     'Parse Previous Confirmations': J(prev ? { data: prev } : { error: 'none' }) })[0].json;
   const status = (p, n) => p.patches.find(x => x.id === ID(n))?.set.Status;
-  let p = go([], [q(1), q(2, { 'Match Score': 74 }), q(3, { 'CV Profile': 'email-marketing' }), q(4, { 'Missing Requirements': 'x' }), q(5, { 'Verified Application Email': 'a@b.de', 'Verification Status': 'VERIFIED (2026-12-19)' }), q(6, { 'Matching Decision': 'MANUAL REVIEW' }), q(7, { 'Preparation Status': 'Stale - x' }), q(8, { 'Historical Status': 'Ready' }),
+  let p = go([], [q(1), q(2, { 'Match Score': 74 }), q(3, { 'CV Profile': 'email-marketing', 'Match Score': 74 }), q(4, { 'Missing Requirements': 'x' }), q(5, { 'Verified Application Email': 'a@b.de', 'Verification Status': 'VERIFIED (2026-12-19)' }), q(6, { 'Matching Decision': 'MANUAL REVIEW' }), q(7, { 'Preparation Status': 'Stale - x' }), q(8, { 'Historical Status': 'Ready' }),
     q(9, { 'Matching Decision': 'MANUAL REVIEW', 'Match Score': 60, 'Human Decision': 'Approve' })]);
   assert.deepEqual(p.patches.map(x => x.id), [ID(1), ID(9)], 'only blocked by the address, or approved by the human'); assert.equal(p.confirmed_key, 'none'); assert.deepEqual(p.open, [ID(1), ID(9)]);
   p = go([], [q(1, { 'Human Decision': 'Approve', 'Verified Application Email': 'typed@f.example', 'Verification Status': 'NOT_FOUND' })]); // typed into the queue by hand: kept, not trusted
@@ -361,7 +361,7 @@ assert.equal(lib11(rec), nodeApproval(rec));
   assert.equal(file.json.path, '/files/jobs/manual-verification.json'); assert.equal(JSON.parse(Buffer.from(file.binary.data.data, 'base64')).records.length, 1);
   assert.equal(run(code('16', 'Setup Plan'), { Configuration: J(cfg('16')) }, J({ sheets: [{ properties: { title: 'Email Verification', sheetId: 5 } }] }))[0].json.create, false);
   const made = run(code('16', 'Setup Plan'), { Configuration: J(cfg('16')) }, J({ sheets: [] }))[0].json.body.requests; assert.deepEqual(made.find(r => r.updateCells).updateCells.rows[0].values.map(v => v.userEnteredValue.stringValue), H);
-  assert.ok(code('16', 'Build Plan').includes("{ default: 85, fullstack: 75 }") && contract.includes("{ default: 85, fullstack: 75 }"), 'same thresholds as the approval contract');
+  assert.ok(code('16', 'Build Plan').includes("{ default: 75, fullstack: 75 }") && contract.includes("{ default: 75, fullstack: 75 }"), 'same thresholds as the approval contract');
 
   // WF09: the confirmation becomes the verified e-mail route of exactly that vacancy.
   const man = new Function('C', fn(code('09', 'Build Review Queues'), 'manualDelivery') + '; return manualDelivery;')({ verification_max_age_days: 14 }), j = { company: 'Fiktiv 1', title: 'Dev' };
