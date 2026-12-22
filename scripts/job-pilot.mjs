@@ -193,6 +193,14 @@ const GERMAN_PLACE = /germany|deutschland|berlin|münchen|munich|hamburg|köln|c
 
 // Every source returns raw jobs and never adds them itself: sources run in parallel, a failing one costs only itself, and the
 // merge order below stays fixed (so the kept record of a duplicate, and its application ID, does not depend on timing).
+const baDetails = (refnr) => ctx.fetchJson(`https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobdetails/${Buffer.from(refnr).toString('base64url')}`,
+  { headers: { 'X-API-Key': 'jobboerse-jobsuche', accept: 'application/json' }, redirect: 'error', timeoutMs: 12_000 });
+// Closed only on proof (gone or expired); an unreachable page proves nothing.
+const closed = async (j) => {
+  const gone = (e) => [404, 410].includes(e?.status);
+  if (j.source === 'arbeitsagentur') return baDetails(j.job_id.split(':').slice(1).join(':')).then(() => false, gone);
+  return gctx.fetchText(j.job_url, { timeoutMs: 15_000 }).then((h) => { const m = /"validThrough"\s*:\s*"([^"]+)"/.exec(h); return !!m && Date.parse(m[1]) < Date.now() - DAY; }, gone);
+};
 const SOURCES = {
   // Bundesagentur für Arbeit: list via adapter (max 100 per keyword), detail API = liveness + full description.
   async arbeitsagentur(out) {
@@ -206,8 +214,7 @@ const SOURCES = {
       const refnr = decodeURIComponent(j.url.split('/').pop()).replaceAll('%2F', '/');
       const d = await cached(j.url, async () => {
         await sleep(250, ctx);
-        const get = () => ctx.fetchJson(`https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobdetails/${Buffer.from(refnr).toString('base64url')}`,
-          { headers: { 'X-API-Key': 'jobboerse-jobsuche', accept: 'application/json' }, redirect: 'error', timeoutMs: 12_000 });
+        const get = () => baDetails(refnr);
         const x = await get().catch((e) => (e?.status ? null : get().catch(() => { s.unverified = (s.unverified || 0) + 1; s.not_open--; return null; }))); // network error: retried once, never counted as closed
         return x?.referenznummer === refnr && x.stellenangebotsTitel ? x : null; // career-ops liveness rule
       });
@@ -351,6 +358,16 @@ const byRank = (a, b) => rank(b) - rank(a) || String(b.published_date).localeCom
 const share = Math.ceil(LIMIT / PROFS.length), sorted = all.sort(byRank);
 const picked = PROFS.flatMap((p) => sorted.filter((j) => j.discovery_profile === p.profile).slice(0, share));
 const jobs = [...picked, ...sorted.filter((j) => !picked.includes(j))].slice(0, LIMIT).sort(byRank);
+// Jobs of the Email Verification tab (Workflow 16) stay in the dataset while the human looks up the address, also when today's lists or the
+// limit miss them: up to 30 days, or until the posting is closed.
+const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
+const keepOpen = new Set(readJson(env.PILOT_MANUAL || join(ROOT, 'local-files/jobs/manual-verification.json'))?.open || []);
+if (keepOpen.size) for (const j of [...all, ...(readJson(OUT)?.jobs || [])]) {
+  if (!keepOpen.has(j.application_id) || jobs.some((x) => x.application_id === j.application_id)) continue;
+  if (all.includes(j)) { jobs.push(j); continue; }
+  const since = j.carried_since || now();
+  if (Date.now() - Date.parse(since) < 30 * DAY && !(await closed(j))) jobs.push({ ...j, carried_since: since });
+}
 const summary = {
   total_unique_open: all.length, saved: jobs.length,
   new: jobs.filter((j) => j.status_label === 'NEW').length, existing_unsent: jobs.filter((j) => j.status_label === 'EXISTING_UNSENT').length,

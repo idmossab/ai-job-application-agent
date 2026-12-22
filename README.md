@@ -169,6 +169,7 @@ node scripts/wf11.test.mjs             # WF09 -> WF10 -> WF11 -> worker -> WF12,
 | 13 | Gmail **drafts** for EMAIL applications only (never sends), max 20 new per day (a ceiling, never a quota). Right before Gmail it re-reads the live Applications and Blocklist sheets: submitted, answered, closed, blocklisted or already-applied vacancies are never drafted; an unverifiable sheet stops the run |
 | 14 | Document Review tab: final human document approval (`document-approval.json`); automatic policy approval (`policy-approval.json`) for policy jobs; submitted applications keep their approval as history (`SUBMITTED`) |
 | 15 | Application Tracking: submission confirmations, Gmail Sent detection (read-only `gmail.metadata`), responses, follow-up dates, Dashboard statistics. Adds an application once its documents are approved or its Gmail draft exists (`Draft Created`), and copies score, CV profile and (if empty) the verified address from the Review Queue to unsent records |
+| 16 | `Email Verification` tab: suitable jobs that only lack a verified application address wait here for a human ([how it works](docs/employer-verification.md#manual-e-mail-verification)) |
 
 Shared helpers are copied into several Code nodes (n8n cannot import); `n8n-workflows.test.mjs` fails when copies differ.
 Raw exports and import files stay in `local-files/n8n/` (git-ignored). Nothing in this repository sends email.
@@ -222,6 +223,7 @@ Off until you enable it. Every day (systemd user timer, hourly 08:15–20:15, ca
 | WF14 → WF12 | Document Review tab, `policy-approval.json`, delivery records | n8n CLI |
 | WF13 | real Gmail **drafts** with all required PDFs, max 20 per day, after a live re-check of submission status, duplicates, blocklist and document hashes | n8n CLI |
 | WF15 | Gmail Sent detection, responses, follow-up reminders after 10 days, Dashboard (runs even when an earlier step failed) | n8n CLI |
+| WF16 | `Email Verification` tab, at the start and the end of a run; also on every hourly tick of a finished day: a new confirmation restarts the run at WF10 (no new discovery) | n8n CLI |
 
 Nothing is ever sent: no workflow calls `messages.send` or `drafts.send`, `automatic_sending` stays false, portal jobs are never
 submitted (they stay in the Review Queue as an optional manual queue), follow-ups are only flagged.

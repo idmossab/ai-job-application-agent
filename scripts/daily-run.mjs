@@ -19,8 +19,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CONTAINER = 'ai-job-agent-n8n', MAX_ATTEMPTS = 3, BROKER_PORT = '5681'; // own task-broker port: the n8n server holds 5679
 // Container-side timeout (Step 12D): killing the local docker client alone would leave the n8n execution running.
 const n8n = (id, name, timeoutMin = 30) => ({ name, n8n: id, cmd: ['docker', 'exec', '-e', `N8N_RUNNERS_BROKER_PORT=${BROKER_PORT}`, CONTAINER, 'timeout', String(timeoutMin * 60 - 30), 'n8n', 'execute', `--id=${id}`, '--rawOutput'], timeoutMin });
+const MANUAL = 'wf16-email-verification', FROM = 'wf10-review-queue'; // a new human confirmation restarts a finished day at matching (cached)
 export const STEPS = [
   { name: 'services', cmd: ['bash', 'start.sh', '--no-open'], timeoutMin: 10 },
+  n8n('EmailVerify16Wf0', MANUAL, 5),                   // human-confirmed e-mails in, before discovery decides which jobs to keep
   { name: 'discovery', cmd: [process.execPath, 'scripts/job-pilot.mjs'], timeoutMin: 30 },
   { name: 'verification', cmd: [process.execPath, 'scripts/employer-verification.mjs', 'verify'], timeoutMin: 60 }, // own crawl budget 45 min
   n8n('z3QbqM94nYcK2lG1', 'wf10-review-queue', 60),     // runs WF09 (WF08 duplicates/blocklist, WF07 Ollama matching: ~1-2 min per job; published sub-workflows)
@@ -30,6 +32,7 @@ export const STEPS = [
   n8n('AmDk7JMOHp6nAktX', 'wf12-delivery'),             // delivery records
   n8n('AvAbNesSHeRJ1QNa', 'wf13-gmail-drafts'),         // drafts only, max 20 per day (a ceiling, not a quota), live sheet re-check first
   { ...n8n('7WAUaS6PPtzGGh4R', 'wf15-tracking'), always: true }, // Gmail Sent detection, follow-ups, Dashboard
+  n8n('EmailVerify16Wf0', 'wf16-email-update', 5),      // new jobs without a verified address, current status per row
 ];
 
 const day = (tz = 'Africa/Casablanca') => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
@@ -50,7 +53,7 @@ export function n8nSummary(stdout) {
   const fs = ex?.data?.resultData?.runData?.['Final Summary']?.[0]?.data?.main?.[0]?.[0]?.json;
   if (!fs) return ex.status || '';
   if (Array.isArray(fs.stats?.auto_policy?.not_qualified)) fs.stats.auto_policy.not_qualified = fs.stats.auto_policy.not_qualified.length; // reasons: runs/<date>/wf11-export.out
-  const pick = ['mode', 'counts', 'stats', 'planned', 'written', 'gmail', 'dashboard', 'self_tests'].filter(k => fs[k] !== undefined);
+  const pick = ['confirmed_key', 'mode', 'counts', 'stats', 'planned', 'written', 'gmail', 'dashboard', 'self_tests'].filter(k => fs[k] !== undefined);
   return JSON.stringify(Object.fromEntries(pick.map(k => [k, fs[k]]))).slice(0, 600);
 }
 
@@ -79,6 +82,17 @@ export function runDay({ lf = process.env.LOCAL_FILES || join(ROOT, 'local-files
       if (state.done) state.steps = {}; // an unfinished day resumes at its failed step
       state.done = false; state.attempts = 0; save(); log('rerun requested: earlier run kept under "previous"');
     }
+    const manual = steps.find(s => s.name === MANUAL), logDir = join(lf, 'logs', 'runs', today), keyOf = r => (/"confirmed_key":\s*"([^"]*)"/.exec(r.stdout || '') || [])[1];
+    if (state.done && manual) {
+      const r = exec(manual, { root, logDir }), key = r.ok ? keyOf(r) : undefined;
+      if (!r.ok) log(`WARN ${MANUAL}: check failed, next try at the next timer tick`);
+      if (key !== undefined && key !== (state.manual_key ?? 'none')) {
+        log('e-mail confirmations changed: processing them with the cached matching results');
+        (state.previous ||= []).push({ attempts: state.attempts, done: true, steps: { ...state.steps } });
+        for (const s of steps.slice(steps.findIndex(x => x.name === FROM))) delete state.steps[s.name];
+        Object.assign(state, { done: false, attempts: 0, manual_key: key }); save();
+      }
+    }
     if (state.done) { log('today already completed'); return { status: 'done' }; }
     if (state.attempts >= MAX_ATTEMPTS) { log(`gave up after ${MAX_ATTEMPTS} failed attempts today; fix the cause and delete ${stateFile} to retry`); return { status: 'gave_up' }; }
     state.attempts++; save();
@@ -95,7 +109,10 @@ export function runDay({ lf = process.env.LOCAL_FILES || join(ROOT, 'local-files
       }
       const summary = s.n8n ? n8nSummary(r.stdout || '') : String(r.stdout || '').trim().split('\n').pop().slice(0, 300);
       state.steps[s.name] = { status: r.ok ? 'ok' : 'failed', at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), summary, ...(r.ok ? {} : { code: r.code, error: r.error }) };
+      if (s.name === MANUAL && r.ok) state.manual_key = keyOf(r) ?? state.manual_key;
+      if (s.n8n && /Technical failure: /.test(r.stdout || '')) state.steps[s.name].warning = 'some jobs could not be analyzed (Technical failure): they stay undecided, see runs/<date>/' + s.name + '.out';
       save();
+      if (state.steps[s.name].warning) log(`WARN ${s.name}: ${state.steps[s.name].warning}`);
       log(`${r.ok ? 'OK  ' : 'FAIL'} ${s.name} (${state.steps[s.name].seconds}s) ${summary}`);
       if (!r.ok && !failed) failed = s.name;
     }
@@ -105,7 +122,7 @@ export function runDay({ lf = process.env.LOCAL_FILES || join(ROOT, 'local-files
     }
     state.done = true; save();
     const drafts = (/"drafts_created":(\d+)/.exec(state.steps['wf13-gmail-drafts']?.summary || '') || [, '0'])[1];
-    note('Job Agent: daily run complete', `${drafts} new Gmail draft(s) ready for your review. Nothing was sent.`);
+    note('Job Agent: daily run complete', `${drafts} new Gmail draft(s) ready for your review. Nothing was sent.${Object.values(state.steps).some(x => x.warning) ? ' Warning: some jobs could not be analyzed, see the log.' : ''}`);
     log(`run complete: ${drafts} new draft(s)`);
     return { status: 'ok', drafts: Number(drafts) };
   } finally { try { unlinkSync(lock); } catch {} }

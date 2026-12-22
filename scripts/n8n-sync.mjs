@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Workflows 07, 09-15: live n8n exports <-> repository sources. Never talks to n8n; never edits an export.
+// Workflows 07, 09-16: live n8n exports <-> repository sources. Never talks to n8n; never edits an export.
 //
 //   node scripts/n8n-sync.mjs extract [LIVE_DIR]          live exports -> n8n/workflow-NN/<code-node>.js + sanitized workflow.json
 //   node scripts/n8n-sync.mjs build   [LIVE_DIR] [OUT]    live export + repo code -> importable JSON (private, 0600)
 //   node scripts/n8n-sync.mjs build --skeleton OUT        sanitized skeleton + repo code -> JSON without credentials (tests)
 //
-// LIVE_DIR: raw exports named 07.json, 09.json ... 15.json (default: newest local-files/n8n/live-*). Export them with
+// LIVE_DIR: raw exports named 07.json, 09.json ... 16.json (default: newest local-files/n8n/live-*). Export them with
 //   docker exec ai-job-agent-n8n n8n export:workflow --all --separate --pretty --output=/files/n8n/live-<date>/
 // OUT default: local-files/n8n/import/. Sanitized = no credential ids, no spreadsheet id, no instance/version metadata.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, statSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-export const WORKFLOWS = ['07', '09', '10', '11', '12', '13', '14', '15'];
+export const WORKFLOWS = ['07', '09', '10', '11', '12', '13', '14', '15', '16'];
 export const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const src = nn => join(ROOT, 'n8n', `workflow-${nn}`);
 const KEEP = ['name', 'nodes', 'connections', 'settings', 'active'];

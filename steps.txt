@@ -1,5 +1,6 @@
 stop :
 systemctl --user stop job-agent-daily.timer job-agent-daily.service
+
 start :
 cd ~/Desktop/ai-job-application-agent
 

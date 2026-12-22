@@ -14,7 +14,7 @@ function selectForMatching(jobs, dups) {
   return { toMatch, held };
 }
 const D = $('Parse Discovery JSON').first().json.data;
-const EV = $('Parse Employer Verification').first().json.data;
+const EV = $('Parse Employer Verification').all().map(i => i.json.data).find(d => d && Array.isArray(d.records) && d.schema !== 'manual-verification/v1');
 if (!EV || !Array.isArray(EV.records)) throw new Error('Stopped safely: employer-verification.json missing or invalid; re-run the employer verification');
 const r08 = $('Run Duplicate Check (Workflow 08)').first().json;
 if (!r08.current || !Array.isArray(r08.current.jobs) || r08.current.jobs.length !== D.jobs.length) throw new Error('Stopped safely: workflow 08 did not classify every discovery job');

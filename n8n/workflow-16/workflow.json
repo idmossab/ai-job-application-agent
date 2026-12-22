@@ -1,0 +1,628 @@
+{
+  "name": "16 - Email Verification",
+  "nodes": [
+    {
+      "id": "a92bb1e2-064a-4d88-a25a-481d2d287003",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "0b74215b-3a46-4c01-b35c-323cbe6bfeb7",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "71ee50de-4f42-48d3-8280-77ab4401b8d5",
+              "name": "tab",
+              "value": "Email Verification",
+              "type": "string"
+            },
+            {
+              "id": "91ea57ce-2d79-492b-821b-dd3b87217ec9",
+              "name": "new_sheet_id",
+              "value": 716016,
+              "type": "number"
+            },
+            {
+              "id": "d3054a7a-25ee-4382-9222-8faca860e467",
+              "name": "file",
+              "value": "/files/jobs/manual-verification.json",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a941a399-f376-4c69-ba26-6595ab88afa5",
+      "name": "Get Spreadsheet Info",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID?fields=sheets.properties(sheetId%2Ctitle)",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": false
+      }
+    },
+    {
+      "id": "fc779fe6-3999-48fa-bc5c-3fb5273b7079",
+      "name": "Setup Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:setup-plan.js"
+      }
+    },
+    {
+      "id": "d0da9596-0a59-45f2-9399-93d1b17c55b8",
+      "name": "Tab Missing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3f45e783-4c81-4dd3-9077-d13a9b3e8014",
+              "leftValue": "={{ $json.create === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0e319095-fb86-4e95-8c4f-eff4d0da79da",
+      "name": "Create Email Verification Tab",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -160
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      }
+    },
+    {
+      "id": "f6d8f23f-63a6-45b6-8f67-e7aac9e8f59c",
+      "name": "Read Sheets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&ranges='Email%20Verification'&ranges='Review%20Queue'&ranges='Applications'",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": false
+      }
+    },
+    {
+      "id": "478ccdfb-8d9d-4ca9-8d54-4f528b5ad932",
+      "name": "Read Previous Confirmations",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "parameters": {
+        "fileSelector": "={{ $('Configuration').first().json.file }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "1fa21cad-94e7-4fc4-a00b-73317d7d4dcc",
+      "name": "Parse Previous Confirmations",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "id": "9b05d3a1-5215-445c-bb9e-52515fe3327b",
+      "name": "Build Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:build-plan.js"
+      }
+    },
+    {
+      "id": "2d7c32c0-4639-4cde-820d-457a62a72136",
+      "name": "Re-read Before Write",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values/'Email%20Verification'?valueRenderOption=UNFORMATTED_VALUE",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": false
+      }
+    },
+    {
+      "id": "0cebe3bf-c112-40c2-8d26-9ceca5a5bbd2",
+      "name": "Guard Changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:guard-changes.js"
+      }
+    },
+    {
+      "id": "ee142db2-9107-4968-9992-2130c29e1e26",
+      "name": "Anything To Write?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b4026d07-1de0-4b1d-9efe-1645f6511a4f",
+              "leftValue": "={{ $json.any === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "af01de17-673f-40f1-a0c0-fe9305899de9",
+      "name": "Write Changes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        -160
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      }
+    },
+    {
+      "id": "188af1a1-2483-44b4-bd85-5f3a1d626226",
+      "name": "Read Back",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        -160
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID/values/'Email%20Verification'?valueRenderOption=UNFORMATTED_VALUE",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {},
+        "sendQuery": false
+      }
+    },
+    {
+      "id": "6ac2f936-321d-4abe-9636-827c997aee27",
+      "name": "Validate Sync",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        -160
+      ],
+      "parameters": {
+        "jsCode": "@file:validate-sync.js"
+      }
+    },
+    {
+      "id": "ea6ee7fd-b4ed-4d81-8a84-699c9b8bb130",
+      "name": "Confirmation File",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:confirmation-file.js"
+      }
+    },
+    {
+      "id": "0bd5623a-09aa-46e0-961f-b4392de2dee4",
+      "name": "Write Confirmation File",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        3740,
+        0
+      ],
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "777a1876-0005-4d90-b6fd-ddfc8f77ab72",
+      "name": "Final Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        0
+      ],
+      "parameters": {
+        "jsCode": "@file:final-summary.js"
+      }
+    },
+    {
+      "id": "ac063fa2-957e-4f22-a8ff-cc5e0af73cd8",
+      "name": "Note - Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -420
+      ],
+      "parameters": {
+        "content": "## 16 - Email Verification\nJobs that qualify for the automatic policy except for a verified application e-mail. The human looks the address up (and solves any CAPTCHA in the own browser), enters Manual Email + Evidence URL and chooses **Confirmed - email application allowed**.\n- Manual Email, Evidence URL, Application Instructions and Verification Decision are never written after the row was created.\n- Confirmed rows go to jobs/manual-verification.json; Workflow 09 uses them as the verified e-mail route. All later checks (score, duplicates, limits, documents) stay as they are.\n- No Gmail, nothing is sent.",
+        "width": 1400,
+        "height": 240,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Get Spreadsheet Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Spreadsheet Info": {
+      "main": [
+        [
+          {
+            "node": "Setup Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Setup Plan": {
+      "main": [
+        [
+          {
+            "node": "Tab Missing?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tab Missing?": {
+      "main": [
+        [
+          {
+            "node": "Create Email Verification Tab",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Email Verification Tab": {
+      "main": [
+        [
+          {
+            "node": "Read Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Sheets": {
+      "main": [
+        [
+          {
+            "node": "Read Previous Confirmations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Previous Confirmations": {
+      "main": [
+        [
+          {
+            "node": "Parse Previous Confirmations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Previous Confirmations": {
+      "main": [
+        [
+          {
+            "node": "Build Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Plan": {
+      "main": [
+        [
+          {
+            "node": "Re-read Before Write",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-read Before Write": {
+      "main": [
+        [
+          {
+            "node": "Guard Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard Changes": {
+      "main": [
+        [
+          {
+            "node": "Anything To Write?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Write?": {
+      "main": [
+        [
+          {
+            "node": "Write Changes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirmation File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Changes": {
+      "main": [
+        [
+          {
+            "node": "Read Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Back": {
+      "main": [
+        [
+          {
+            "node": "Validate Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Sync": {
+      "main": [
+        [
+          {
+            "node": "Confirmation File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmation File": {
+      "main": [
+        [
+          {
+            "node": "Write Confirmation File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Confirmation File": {
+      "main": [
+        [
+          {
+            "node": "Final Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false
+}

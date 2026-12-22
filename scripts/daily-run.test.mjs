@@ -40,6 +40,17 @@ try {
   x = again({}, '2026-12-18'); assert.deepEqual([x.r.status, x.calls.length], ['ok', 4]);
   const st = JSON.parse(readFileSync(join(lf, 'automation/state/2026-12-18.json'), 'utf8')); assert.ok(st.done && st.previous.length === 1 && st.previous[0].steps.discovery.status === 'ok');
   go({ discovery: { ok: false } }, '2026-12-21'); assert.deepEqual(again({}, '2026-12-21').calls, ['discovery', 'wf13-gmail-drafts', 'wf15-tracking']);
+  // Jobs that could not be analyzed never pass silently as a clean run.
+  x = runDay({ lf, steps: [{ name: 'wf10-review-queue', n8n: 'x', cmd: ['x'], timeoutMin: 1 }], exec: () => ({ ok: true, code: 0, stdout: '{"r":["Technical failure: boom"]}' }), note: (t, b) => notes.push(b), today: '2026-12-22', root: T });
+  assert.equal(x.status, 'ok'); assert.match(notes.at(-1), /could not be analyzed/);
+  // A finished day checks for e-mail confirmations: a new one restarts at matching, an unchanged one or a failed check does nothing.
+  let key = 'none', down = false; const did = [], names16 = ['discovery', 'wf10-review-queue', 'wf13-gmail-drafts'];
+  const day16 = () => { did.length = 0; return runDay({ lf, steps: [{ name: 'wf16-email-verification', cmd: ['x'] }, ...names16.map(name => ({ name, cmd: ['x'] }))], note() {}, today: '2026-12-23', root: T,
+    exec: s => { did.push(s.name); return { ok: !(down && s.name.startsWith('wf16')), code: 0, stdout: s.name.startsWith('wf16') ? `{"confirmed_key": "${key}"}` : '' }; } }).status; };
+  assert.equal(day16(), 'ok'); assert.equal(did.length, 4);
+  assert.equal(day16(), 'done'); assert.deepEqual(did, ['wf16-email-verification']);
+  key = 'APP-1@t'; assert.equal(day16(), 'ok'); assert.deepEqual(did, ['wf16-email-verification', 'wf10-review-queue', 'wf13-gmail-drafts'], 'no new discovery');
+  assert.equal(day16(), 'done'); assert.equal(did.length, 1); key = 'APP-2@t'; down = true; assert.equal(day16(), 'done'); down = false; assert.equal(day16(), 'ok');
   // Production step list: drafts after the document checks, tracking always, n8n through the CLI on its own broker port, no send step.
   const names = STEPS.map(s => s.name);
   assert.ok(names.indexOf('wf14-document-review') < names.indexOf('wf12-delivery') && names.indexOf('wf12-delivery') < names.indexOf('wf13-gmail-drafts'));

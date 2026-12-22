@@ -80,3 +80,22 @@ Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only
   (`trusted_platform: true`) only when the page names the employer, states the address explicitly for applications, and the
   address's own domain is made of the employer's name. Platform, third-party and free-mail addresses never qualify.
 - A cached record is reused only while application id, job id, company and title are unchanged (and younger than 3 days).
+
+## Manual e-mail verification
+
+Jobs that pass every automatic check except the verified address (or that you approved in `Review Queue`) are listed in the Google Sheets
+tab `Email Verification` (Workflow 16). They are never dropped because the address is missing.
+
+1. Open the job or the employer page in your own browser. Solve a CAPTCHA there yourself; the agent never does.
+2. Enter `Manual Email` (exactly as published), `Evidence URL` (the page that shows it) and, if useful, `Application Instructions`.
+3. Choose `Confirmed - email application allowed`. Without this choice nothing is used. `No email application` and `Skip` end the job here.
+
+The next hourly tick (08:15-20:15) saves the confirmation in `local-files/jobs/manual-verification.json`. Workflow 09 then uses it as the verified
+e-mail route of that vacancy, and WF10-WF15 run as usual: score, duplicates, daily limit, documents, Gmail **draft**. `Status` shows the progress.
+
+- Your cells are never changed after the row was created. `Application ID`, `Company`, `Job Title`, `Score`, `Job URL` and `Status` belong to the agent.
+- An address typed into `Review Queue` does not count; it is copied once to `Manual Email` as unconfirmed.
+- A changed address or evidence is a new confirmation. Confirmations expire after 14 days, like automatic ones.
+- Still blocked: an employer page that refuses e-mail applications, a different automatically verified address, a submitted application, a duplicate.
+- `Application Instructions` are for your check of the draft; the agent does not act on them.
+- Open jobs stay in the discovery dataset for up to 30 days, until the posting is closed.

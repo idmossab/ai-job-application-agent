@@ -37,7 +37,7 @@
             {
               "id": "15e33a8e-3828-4eb9-a110-65b4389e9ac2",
               "name": "verification_path",
-              "value": "/files/jobs/employer-verification.json",
+              "value": "/files/jobs/{employer,manual}-verification.json",
               "type": "string"
             }
           ]

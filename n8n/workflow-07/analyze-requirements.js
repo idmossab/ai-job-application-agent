@@ -138,7 +138,7 @@ return $input.all().map(item => {
   const keptLangs = [];
   for (const l of (ai.required_languages || [])) {
     const c = canonLang(l);
-    const named = (rules.language_aliases[c] || [lower(c)]).some(a => new RegExp('(?<![a-zäöüß])' + a).test(t));
+    const named = (rules.language_aliases[c] || [esc(lower(c))]).some(a => new RegExp('(?<![a-zäöüß])' + a).test(t));
     if (!named) { languageWarnings.push(c + ': assumed by AI, not named in the posting (ignored)'); continue; }
     keptLangs.push(l);
     if (rulePref.includes(c)) languageConflicts.push(c + ': required per AI, optional per text');

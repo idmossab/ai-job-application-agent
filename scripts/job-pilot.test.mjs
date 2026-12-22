@@ -28,7 +28,7 @@ put('employers/boards/join/a.ndjson', [1, 2, 3, 4].map((n) => ({ name: `Board ${
 writeFileSync(join(T, 'history.json'), '[]');
 const READS = join(T, 'reads'), OUT = join(T, 'jobs.json'), CACHE = join(T, 'cache.json');
 const pilot = (env = {}) => { writeFileSync(READS, ''); const r = spawnSync(process.execPath, [new URL('./job-pilot.mjs', import.meta.url).pathname], { encoding: 'utf8', timeout: 60_000,
-  env: { ...process.env, CAREER_OPS_DIR: CO, PILOT_HISTORY: join(T, 'history.json'), PILOT_OUT: OUT, PILOT_CACHE: CACHE, PILOT_PROFILE: 'fullstack', PILOT_SOURCES: 'arbeitsagentur,arbeitnow,join', READS, ...env } });
+  env: { ...process.env, CAREER_OPS_DIR: CO, PILOT_HISTORY: join(T, 'history.json'), PILOT_MANUAL: join(T, 'none.json'), PILOT_OUT: OUT, PILOT_CACHE: CACHE, PILOT_PROFILE: 'fullstack', PILOT_SOURCES: 'arbeitsagentur,arbeitnow,join', READS, ...env } });
   return { code: r.status, err: r.stderr, reads: readFileSync(READS, 'utf8').trim().split('\n').filter(Boolean), ...(r.status === 0 ? JSON.parse(readFileSync(OUT, 'utf8')) : {}) }; };
 try {
   // A failing source or board costs only itself; retired and non-German boards are never read; robots.txt refusals are respected.
@@ -51,6 +51,12 @@ try {
   put('providers/join.mjs', 'export default { fetch: async () => [] };');
   const b = pilot({ CLOSED: '3' });
   assert.equal(b.sources.join.carried_over, 2); assert.deepEqual(b.jobs.map((j) => j.company).filter((x) => /Board/.test(x)), ['Board 2 GmbH'], 'closed posting dropped');
+
+  // Jobs waiting for a manual e-mail check stay in the dataset although today's lists miss them, until the posting is closed.
+  const keep = join(T, 'manual.json'), kept = b.jobs.find((j) => /Board 2/.test(j.company)).application_id; writeFileSync(keep, JSON.stringify({ open: [kept] }));
+  const drop = JSON.parse(readFileSync(CACHE, 'utf8')); drop.pool = {}; writeFileSync(CACHE, JSON.stringify(drop));
+  const m = pilot({ PILOT_MANUAL: keep }); assert.ok(m.jobs.find((j) => j.application_id === kept)?.carried_since, m.err);
+  assert.ok(!pilot({ PILOT_MANUAL: keep, CLOSED: '2' }).jobs.some((j) => j.application_id === kept));
 
   // Nothing reachable: the previous job file survives.
   const before = readFileSync(OUT, 'utf8');
