@@ -13,7 +13,7 @@ const lacking = need.filter(n => col(n) < 0);
 if (lacking.length) throw new Error('Applications sheet could not be verified (missing column: ' + lacking.join(', ') + '): no draft created.');
 const cell = (r, n) => (col(n) < 0 ? '' : String(r[col(n)] ?? '').trim());
 // Same vocabulary as Workflows 12/14/15: any of these means the application left the "unsent" state.
-const DONE = /applied|sent|submitted|interview|rejected|offer|follow|closed|withdrawn/i;
+const DONE = /applied|sent|submitted|response received|interview|rejected|offer|follow|closed|withdrawn/i;
 const done = new Map(), sentVacancy = new Map(), norm = v => String(v ?? '').trim().toLowerCase().replace(/\/+$/, '');
 for (const r of values.slice(1)) {
   const id = cell(r, 'Application ID');

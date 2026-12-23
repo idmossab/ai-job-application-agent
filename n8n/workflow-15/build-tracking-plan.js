@@ -84,7 +84,7 @@ function factsOf(docRows, drafts) {
   for (const d of drafts) {
     if (!d || d.schema !== 'gmail-draft/v1' || d.source !== 'REAL' || d.verified !== true) continue;
     const row = docRows.filter(r => r['Application ID'] === d.application_id).pop(), f = facts.get(d.application_id);
-    if (f) { if (f.status === 'Draft Created') f.approved = true; continue; }
+    if (f) { Object.assign(f, { channel: 'EMAIL', approved: true, status: 'Draft Created' }); continue; }
     if (row && !['', 'Pending', 'Approve'].includes(String(row['Review Decision'] || '').trim())) continue; // a human Skip wins
     facts.set(d.application_id, { channel: 'EMAIL', approved: true, row: { ...row, 'Recipient Email': d.to }, status: 'Draft Created' });
   }
@@ -145,7 +145,8 @@ function planTracking(apps, docs, queue, drafts, ctx) {
     if (!/^APP-[A-Z0-9]{8,}$/.test(id) || !company || !title || same) { conflicts.push({ application_id: id, reason: same ? 'same vacancy already recorded as ' + same['Application ID'] : 'invalid Application ID, company or title' }); continue; }
     const base = { 'Application ID': id, Company: company, 'Job Title': title, Location: q.Location || '', 'Job URL': url, 'Recruiter Email': f.row['Recipient Email'] || '', 'Application Channel': f.channel === 'EMAIL' ? 'E-mail (verified)' : 'Employer portal', 'Application Status': 'Ready - awaiting approval', 'Cover Letter Path': f.row['Cover Letter Path'] || '' };
     for (const c of ['Match Score', 'CV Profile']) if ((apps[0] || []).includes(c) && String(q[c] ?? f.row[c] ?? '') !== '') base[c] = q[c] ?? f.row[c];
-    const row = { ...base, ...derive(base, f, ctx).set };
+    const g = ctx.gmail && ctx.gmail.get(id), eff = g ? withGmail(base, g) : base, row = { ...eff, ...derive(eff, f, ctx).set };
+    if (g && g.bounced) row['Tracking Alert'] = ['Delivery failure (bounce) in Gmail: check the address', row['Tracking Alert']].filter(Boolean).join('; ');
     patches.push({ id, company: base.Company, create: true, set: row }); after.push(row);
   }
   return { patches, conflicts, stats: statsOf(after, ctx), records: rows.filter((r, i) => ids[i]).length };

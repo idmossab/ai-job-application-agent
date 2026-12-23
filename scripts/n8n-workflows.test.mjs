@@ -93,6 +93,11 @@ assert.deepEqual(Object.fromEntries(g[0].json._guard.blocked.map(b => [b.applica
   'APP-CONF0001': 'already submitted', 'APP-TRACK001': 'already submitted', 'APP-BLOCK001': 'company is on the Blocklist', 'APP-DUPURL01': 'same vacancy already submitted as APP-HIST0001',
   'APP-DUPCT001': 'same vacancy already submitted as APP-HIST0001' });
 assert.equal(guard([H, ['APP-OPEN0001', 'E', 'Rolle', '', 'Closed']]).filter(i => i.json.application_id === 'APP-OPEN0001').length, 0, 'closed blocked');
+// Tracking Status Applied or later alone blocks a draft, also for a newer letter version than the one that was sent.
+for (const st of ['Applied', 'Response Received', 'Interview', 'Rejected', 'Offer Received', 'Follow-up Required'])
+  assert.deepEqual(run(code('13', 'Guard Submitted'), { 'Drafts To Create': [{ json: { key: 'APP-SENT0001-v9', application_id: 'APP-SENT0001', version: 'v9' } }],
+    'Read Applications Status': J({ valueRanges: [{ range: 'Applications!A1:Z1000', values: [H, ['APP-SENT0001', 'A', 'Rolle', '', '', '', '', st]] }, { range: 'Blocklist!A1:Z1000' }] }) })
+    .map(i => [i.json.none, (i.json.blocked || []).map(b => b.key)]), [[true, ['APP-SENT0001-v9']]], st + ': no draft');
 assert.ok(guard([H], []).some(i => i.json.application_id === 'APP-BLOCK001'), 'empty Blocklist tab blocks nothing');
 for (const bad of [undefined, [], [['Application ID', 'Company']]]) assert.throws(() => guard(bad), /could not be verified/, 'fails closed: ' + JSON.stringify(bad));
 assert.throws(() => guard([H], null), /Blocklist sheet could not be verified/, 'fails closed without the Blocklist');
@@ -146,7 +151,7 @@ assert.throws(() => track([A('APP-TRK00001')], [], [{ schema: 'gmail-draft/v1' }
   const QH = ['Application ID', 'Company', 'Job Title', 'Location', 'Job URL', 'Match Score', 'CV Profile', 'Verified Application Email'];
   const Q = [['APP-TRK00001', 'F', 'R', 'B', 'u', 83, 'email-marketing', 'jobs@fiktiv.example'], ['APP-TRK00002', 'F', 'R', 'B', 'u', 50, 'fullstack', 'x@fiktiv.example'], ['APP-TRK00003', 'F', 'R', 'B', 'u', 40, '', 'new@fiktiv.example'], ['APP-DRAFT001', 'Neu GmbH', 'Dev', 'Köln', 'https://syn.example/n', 91, 'fullstack', 'hr@neu.example']];
   const draft = { schema: 'gmail-draft/v1', source: 'REAL', verified: true, application_id: 'APP-DRAFT001', version: 'v1', to: 'hr@neu.example' };
-  const go = (apps, drafts = [draft], docs = []) => run(code('15', 'Build Tracking Plan'), { Configuration: J(cfg('15')), 'Sent Check Items': J({ none: true }),
+  const go = (apps, drafts = [draft], docs = [], threads) => run(code('15', 'Build Tracking Plan'), { Configuration: J(cfg('15')), 'Sent Check Items': threads ? drafts.map(json => ({ json })) : J({ none: true }), ...(threads && { 'Get Gmail Thread': threads }),
     'Read Sheets': J({ valueRanges: [{ range: 'Applications!A1:Z9', values: [XH, ...apps] }, { range: "'Document Review'!A1:K9", values: [DH, ...docs] }, { range: "'Review Queue'!A1:H9", values: [QH, ...Q] }, { range: 'Settings!A1:B2', values: [['Setting', 'Value'], ['Follow-up After Days', 7]] }] }),
     'Read Draft Ledger': drafts.map(() => ({ json: {}, binary: { data: {} } })), 'Parse Draft Ledger': drafts.map(d => ({ json: { data: d } })) })[0].json;
   const apps = [X('APP-TRK00001', { 'Match Score': 4.3 }), X('APP-TRK00002', { 'Application Status': 'Applied', 'Applied Date': TODAY - 2, 'Match Score': 3, 'Tracking Status': 'Applied' }), X('APP-TRK00003', { 'Recruiter Email': 'old@fiktiv.example', Notes: 'mine' })];
@@ -155,6 +160,15 @@ assert.throws(() => track([A('APP-TRK00001')], [], [{ schema: 'gmail-draft/v1' }
   assert.ok(!['Match Score', 'CV Profile', 'Recruiter Email'].some(c => c in set(p, 'APP-TRK00002')), 'submitted record untouched');
   assert.ok(!('Recruiter Email' in s3) && !('Notes' in s3)); assert.match(s3['Tracking Alert'], /differs: new@fiktiv/);
   assert.deepEqual([n.Company, n['Match Score'], n['Recruiter Email'], n['Tracking Status'], n['Delivery Channel'], n['Application Status'], n['Applied Date'] || ''], ['Neu GmbH', 91, 'hr@neu.example', 'Draft Created', 'EMAIL', 'Ready - awaiting approval', '']);
+  // v1 drafted, documents regenerated as v2 (still undecided): the draft counts; sent in Gmail -> one Applied row with the sent date.
+  const e1 = { ...draft, thread_id: 't1', subject: 'Bewerbung', created_at: new Date(Date.now() - 2 * 864e5).toISOString() }, v2 = DH.map(h => ({ 'Application ID': 'APP-DRAFT001', Company: 'Neu GmbH', 'Job Title': 'Dev', 'Document Version': 'v2',
+    'Delivery Method': 'EMAIL_APPLICATION', 'Recipient Email': 'hr@neu.example', 'Validation Status': 'VALID', 'Review Decision': 'Pending' })[h] ?? '');
+  const thread = labelIds => [{ json: { id: 't1', messages: [{ labelIds, internalDate: String(Date.now() - 864e5), payload: { headers: [{ name: 'To', value: 'hr@neu.example' }, { name: 'Subject', value: 'Bewerbung' }] } }] } }];
+  const sentRun = go(apps, [e1], [v2], thread(['SENT'])), sentNew = sentRun.patches.filter(x => x.create), unsent = set(go(apps, [e1], [v2], thread(['DRAFT'])), 'APP-DRAFT001');
+  assert.equal(sentNew.length, 1);
+  assert.deepEqual(['Tracking Status', 'Application Status', 'Submission Confirmation', 'Applied Date', 'Delivery Channel'].map(c => sentNew[0].set[c]), ['Applied', 'Applied', 'Submitted by Email', TODAY - 1, 'EMAIL'], 'sent v1 with regenerated v2');
+  assert.deepEqual([unsent['Tracking Status'], unsent['Applied Date'] || ''], ['Draft Created', ''], 'unsent draft is never Applied');
+  assert.equal(go([...apps.map((a, i) => XH.map((h, k) => set(sentRun, a[0])[h] ?? a[k])), XH.map(h => sentNew[0].set[h] ?? '')], [e1], [v2], thread(['SENT'])).patches.length, 0, 'second run changes nothing');
   // Written once: the next run plans nothing, also when its documents were rejected later; a human Skip or a TEST draft adds nothing.
   const stored = XH.map(h => n[h] ?? ''), rest = apps.map((a, i) => XH.map((h, k) => set(p, a[0])[h] ?? a[k])), rejectedDoc = DH.map(h => ({ 'Application ID': 'APP-DRAFT001', 'Validation Status': 'REJECTED: x', 'Review Decision': 'Pending' })[h] ?? '');
   assert.equal(go([...rest, stored], [draft], [rejectedDoc]).patches.length, 0, 'idempotent');
