@@ -64,7 +64,7 @@
       },
       "parameters": {
         "method": "GET",
-        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID?fields=sheets.properties(sheetId%2Ctitle)",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SPREADSHEET_ID?fields=sheets(properties(sheetId%2Ctitle%2CgridProperties)%2CconditionalFormats)",
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "googleSheetsOAuth2Api",
         "options": {},
@@ -399,7 +399,7 @@
         -420
       ],
       "parameters": {
-        "content": "## 16 - Email Verification\nJobs that qualify for the automatic policy except for a verified application e-mail. The human looks the address up (and solves any CAPTCHA in the own browser), enters Manual Email + Evidence URL and chooses **Confirmed - email application allowed**.\n- Manual Email, Evidence URL, Application Instructions and Verification Decision are never written after the row was created.\n- Confirmed rows go to jobs/manual-verification.json; Workflow 09 uses them as the verified e-mail route. All later checks (score, duplicates, limits, documents) stay as they are.\n- No Gmail, nothing is sent.",
+        "content": "## 16 - Email Verification\nEvery live Review Queue job with a score of 75 or more (not applied, skipped or blocked). The human looks the address up (and solves any CAPTCHA in the own browser), enters Manual Email + Evidence URL and chooses **Confirmed - email application allowed**.\n- Manual Email, Evidence URL, Application Instructions and Verification Decision are never written after the row was created.\n- Confirmed rows go to jobs/manual-verification.json; Workflow 09 uses them as the verified e-mail route. Workflow 10 records a confirmation as the approval; Skip stops the job. All later checks (duplicates, limits, documents) stay as they are.\n- Yellow = your e-mail check is missing, green = sent.\n- No Gmail, nothing is sent.",
         "width": 1400,
         "height": 240,
         "color": 5

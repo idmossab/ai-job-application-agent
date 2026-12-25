@@ -105,6 +105,12 @@ const ROUTE_EMAIL = 'EMAIL_APPLICATION', ROUTE_PORTAL = 'PORTAL_APPLICATION';
 // Only verified e-mail applications: ELIGIBLE, READY_FOR_APPROVAL, score >= POLICY_MIN_SCORE of the profile, no mandatory gaps, no warnings, no manual review.
 // Same copy in n8n/workflow-11/build-export-plan.js, workflow-12/evaluate-route.js, workflow-14/evaluate-plan.js.
 const POLICY_VIA = 'auto-policy/v1', POLICY_MIN_SCORE = { default: 75, fullstack: 75 };
+// Approved by confirming the posting and its e-mail in Email Verification (Workflow 16 -> Workflow 10 note): that confirmation is the reviewer's
+// approval, so its documents are approved like an automatic policy job (policy-approval.json, policy CONFIRM_VIA). A human decision still wins.
+const CONFIRM_VIA = 'email-confirmation/v1', CONFIRMED_ACK = 'ACKNOWLEDGED: posting and e-mail confirmed by the reviewer in Email Verification, ';
+function confirmedApproval(rec) {
+  return !!rec && !!rec.approval && rec.approval.approved_via === 'review-queue-sheet' && rec.manual_review === true && String(rec.manual_review_ack || '').startsWith(CONFIRMED_ACK);
+}
 function policyBlockers(rec) {
   const a = (rec && rec.approval) || {}, p = a.policy || {}, rv = (rec && rec.review) || {}, why = [];
   if (a.approved_via !== POLICY_VIA) return ['not an automatic policy approval'];
@@ -285,11 +291,11 @@ function decide(a, ctx) {
   const da = f['document-approval.json'] && f['document-approval.json'].json, pa = f['policy-approval.json'] && f['policy-approval.json'].json;
   const dr0 = ctx.docReview.get(id), hd0 = dr0 ? String(dr0['Review Decision'] || '').trim() : '';
   if (!cfg.human_document_review_required) r.document_review_status = 'NOT_REQUIRED';
-  else if (!da && auto && route === ROUTE_EMAIL && md && rec) {
+  else if (!da && (auto || confirmedApproval(rec)) && route === ROUTE_EMAIL && md && rec) {
     if (!['', 'Pending'].includes(hd0)) { r.document_review_status = 'NOT_APPROVED_IN_SHEET'; r.warnings.push('Document Review decision ' + hd0 + ' overrides the automatic policy'); }
     else if (r.warnings.length) { r.document_review_status = 'PENDING_HUMAN_REVIEW'; r.warnings.push('warnings need a human document review'); }
     else if (!pa || !dr0) r.document_review_status = 'PENDING_POLICY'; // the documents must be visible in the Document Review tab
-    else if (pa.schema === 'policy-approval/v1' && pa.application_id === id && pa.version === ver && pa.decision === 'AUTO_APPROVED' && pa.policy === POLICY_VIA &&
+    else if (pa.schema === 'policy-approval/v1' && pa.application_id === id && pa.version === ver && pa.decision === 'AUTO_APPROVED' && pa.policy === (auto ? POLICY_VIA : CONFIRM_VIA) &&
       pa.approval_fingerprint === rec.approval.fingerprint && ISO_UTC.test(String(pa.decided_at || '')) &&
       docSet(md).every(n => f[n] && pa.documents_sha256 && pa.documents_sha256[n] === f[n].sha256)) r.document_review_status = ctx.autoPolicy ? 'AUTO_APPROVED' : 'PENDING_HUMAN_REVIEW';
     else if (pa.decision === 'AUTO_APPROVED') { r.document_review_status = 'INVALID'; manual.push('policy-approval.json does not match the current documents'); }

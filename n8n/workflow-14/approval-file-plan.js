@@ -12,14 +12,14 @@ function approvalFileMatches(d, reviewedAt) {
   for (const n of d.names || DOC_FILES) want.documents_sha256[n] = d.hashes[n];
   return JSON.stringify(ex) === JSON.stringify(want);
 }
-// Automatic policy (Step 12): policy-approval.json, never document-approval.json. Written only for a policy-approved e-mail application
+// Automatic policy (Step 12): policy-approval.json, never document-approval.json. Written only for a policy-approved (d.auto = policy id) e-mail application
 // whose documents passed every check without warnings, while its Document Review row (synced, same fingerprint) is still undecided.
 function policyPlan(d, row, nowIso, autoPolicy) {
   const ex = d.existing_policy, path = d.dir + '/policy-approval.json', hd = row ? String(row['Review Decision'] || '').trim() : null;
   const ok = autoPolicy === true && d.auto && !d.submitted && d.valid && d.route === 'EMAIL_APPLICATION' && !d.warnings && !!d.approval_fp && !!row &&
     ['', 'Pending'].includes(hd) && row['Document Fingerprint'] === d.fp && (d.names || DOC_FILES).every(n => d.hashes[n]);
   if (ok) {
-    const want = { schema: 'policy-approval/v1', application_id: d.id, version: d.ver, decision: 'AUTO_APPROVED', policy: 'auto-policy/v1',
+    const want = { schema: 'policy-approval/v1', application_id: d.id, version: d.ver, decision: 'AUTO_APPROVED', policy: d.auto,
       approval_fingerprint: d.approval_fp, decided_at: nowIso, checks: 'documents, hashes, recipient, attachments, validation, approval, sheets', documents_sha256: {} };
     for (const n of d.names || DOC_FILES) want.documents_sha256[n] = d.hashes[n];
     const same = ex && ex.decision === 'AUTO_APPROVED' && JSON.stringify(Object.assign({}, ex, { decided_at: nowIso })) === JSON.stringify(want);

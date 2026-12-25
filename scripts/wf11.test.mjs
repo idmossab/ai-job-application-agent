@@ -308,7 +308,7 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done', nu
   assert.deepEqual([p12.route, p12.document_review_status, p12.delivery_ready], ['EMAIL_APPLICATION', 'PENDING_POLICY', false], JSON.stringify(p12.reasons));
   const afp = code(w14, 'Approval File Plan').split('// Approval File Plan (Workflow 14)')[0];
   const names = md0.attachments.concat(['email.txt', 'email.html']), hashes = Object.fromEntries(names.map(n => [n, sha(readFileSync(join(F, 'out', 'APP-POL0001', 'v1', n)))]));
-  const dPol = { id: 'APP-POL0001', ver: 'v1', auto: true, submitted: false, valid: true, route: 'EMAIL_APPLICATION', warnings: 0, approval_fp: md0.approval.fingerprint, names, hashes, fp: 'dfp1-syn', dir: join(F, 'out', 'APP-POL0001', 'v1') };
+  const dPol = { id: 'APP-POL0001', ver: 'v1', auto: 'auto-policy/v1', submitted: false, valid: true, route: 'EMAIL_APPLICATION', warnings: 0, approval_fp: md0.approval.fingerprint, names, hashes, fp: 'dfp1-syn', dir: join(F, 'out', 'APP-POL0001', 'v1') };
   const plan14 = (d, rows14, on = true) => JSON.parse(JSON.stringify(vm.runInNewContext(`${afp}; approvalPlan(d, rows, '2026-12-18T09:00:00Z', on)`, { d: [d], rows: rows14, on })));
   const docRow = dec => ({ 'Application ID': 'APP-POL0001', 'Document Version': 'v1', 'Review Decision': dec, 'Document Fingerprint': 'dfp1-syn' });
   assert.equal(plan14(dPol, [docRow('Pending')], false).writes.length, 0, 'WF14 writes nothing while the policy is disabled');

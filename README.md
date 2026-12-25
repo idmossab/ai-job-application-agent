@@ -169,7 +169,7 @@ node scripts/wf11.test.mjs             # WF09 -> WF10 -> WF11 -> worker -> WF12,
 | 13 | Gmail **drafts** for EMAIL applications only (never sends), max 20 new per day (a ceiling, never a quota). Right before Gmail it re-reads the live Applications and Blocklist sheets: submitted, answered, closed, blocklisted or already-applied vacancies are never drafted; an unverifiable sheet stops the run |
 | 14 | Document Review tab: final human document approval (`document-approval.json`); automatic policy approval (`policy-approval.json`) for policy jobs; submitted applications keep their approval as history (`SUBMITTED`) |
 | 15 | Application Tracking: submission confirmations, Gmail Sent detection (read-only `gmail.metadata`), responses, follow-up dates, Dashboard statistics. Adds an application once its documents are approved or its Gmail draft exists (`Draft Created`), and copies score, CV profile and (if empty) the verified address from the Review Queue to unsent records |
-| 16 | `Email Verification` tab: suitable jobs that only lack a verified application address wait here for a human ([how it works](docs/employer-verification.md#manual-e-mail-verification)) |
+| 16 | `Email Verification` tab: every live job with score ≥ 75; confirming its address is also your approval ([how it works](docs/employer-verification.md#manual-e-mail-verification)) |
 
 Shared helpers are copied into several Code nodes (n8n cannot import); `n8n-workflows.test.mjs` fails when copies differ.
 Raw exports and import files stay in `local-files/n8n/` (git-ignored). Nothing in this repository sends email.
@@ -229,7 +229,7 @@ Nothing is ever sent: no workflow calls `messages.send` or `drafts.send`, `autom
 submitted (they stay in the Review Queue as an optional manual queue), follow-ups are only flagged.
 
 **Automatic policy** (`auto-policy/v1`, [approval contract 4c](docs/approval-contract.md)): a job that nobody has decided (Pending) is
-prepared automatically only if it is ELIGIBLE, in READY_FOR_APPROVAL, scores at least its profile's minimum (**fullstack 75, email-marketing 85**), has no mandatory gaps, no warnings, no manual
+prepared automatically only if it is ELIGIBLE, in READY_FOR_APPROVAL, scores at least its profile's minimum (**75**), has no mandatory gaps, no warnings, no manual
 review, duplicate status NEW and a verified e-mail route; at most 20 per day (best-ranked first; never a quota). Its documents are auto-approved only when every
 validation passed without warnings. The decision is recorded separately (`local-files/queue/policy/*.json`, `approved_via:
 auto-policy/v1`, `policy-approval.json`); Human Decision and Review Decision are never written. Any human decision (Approve, Skip,
@@ -241,8 +241,8 @@ Email, Applied Date = send date, follow-up date = +`Follow-up After Days` (Setti
 sets Response Status = Response Received.
 
 Runs: one at a time (lock), finished steps are skipped on the next tick (resume after shutdown or crash), at most 3 failing runs per day,
-desktop notification on failure and "N new Gmail drafts ready". Logs: `local-files/logs/daily-<date>.log`, raw step output in
-`local-files/logs/runs/<date>/`. State: `node scripts/daily-run.mjs status`; one more cycle today: `… rerun`.
+desktop notification with the error on failure (an n8n step whose name lookup failed, typical right after boot, is first repeated after 20 s and 60 s; the Gmail draft step never is) and a warning when an interrupted draft run left applications blocked, and "N new Gmail drafts ready". Logs: `local-files/logs/daily-<date>.log`, raw step output in
+`local-files/logs/runs/<date>/` (`<step>.failed.out` = last failure that day, possibly older than a later success). State: `node scripts/daily-run.mjs status`; one more cycle today: `… rerun`.
 
 Permissions (least privilege):
 - Gmail drafts (WF13, existing credential): `gmail.compose`.

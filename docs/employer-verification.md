@@ -83,18 +83,23 @@ Output: `local-files/jobs/employer-verification.json` (mode 600). It is the only
 
 ## Manual e-mail verification
 
-Jobs that pass every automatic check except the verified address (or that you approved in `Review Queue`) are listed in the Google Sheets
-tab `Email Verification` (Workflow 16). They are never dropped because the address is missing.
+Every live `Review Queue` job with a score of 75 or more is listed in the Google Sheets tab `Email Verification` (Workflow 16), also when matching
+says MANUAL REVIEW. Stale, submitted, skipped and blocked jobs stay out. Yellow rows wait for your e-mail check, green rows are sent (`Sent Date` filled). Sent applications are also green in `Review Queue`.
 
 1. Open the job or the employer page in your own browser. Solve a CAPTCHA there yourself; the agent never does.
 2. Enter `Manual Email` (exactly as published), `Evidence URL` (the page that shows it) and, if useful, `Application Instructions`.
-3. Choose `Confirmed - email application allowed`. Without this choice nothing is used. `No email application` and `Skip` end the job here.
+3. Choose `Confirmed - email application allowed`. **This is also your approval of the job** (Workflow 10 writes
+   `Approve` and the acknowledgement into `Review Queue`), so read the posting first. Without this choice nothing is used. `Skip` stops the job, also
+   when its address was verified automatically; `No email application` ends it here.
 
 The next hourly tick (08:15-20:15) saves the confirmation in `local-files/jobs/manual-verification.json`. Workflow 09 then uses it as the verified
 e-mail route of that vacancy, and WF10-WF15 run as usual: score, duplicates, daily limit, documents, Gmail **draft**. `Status` shows the progress.
+The confirmation also stands in for the final document approval (Workflow 14 writes `policy-approval.json`, policy `email-confirmation/v1`,
+while the auto-policy switch is on): no `Document Review` Approve is needed. A decision you set in `Document Review` still wins.
 
-- Your cells are never changed after the row was created. `Application ID`, `Company`, `Job Title`, `Score`, `Job URL` and `Status` belong to the agent.
+- Your cells are never changed after the row was created. `Application ID`, `Company`, `Job Title`, `Score`, `Job URL`, `Status`, `Added Date` (day the row was added) and `Sent Date` (`Applied Date` from Applications) belong to the agent.
 - An address typed into `Review Queue` does not count; it is copied once to `Manual Email` as unconfirmed.
+- One confirmation approves the job once. If the job changes later, `Status` asks you to confirm again.
 - A changed address or evidence is a new confirmation. Confirmations expire after 14 days, like automatic ones.
 - Still blocked: an employer page that refuses e-mail applications, a different automatically verified address, a submitted application, a duplicate.
 - `Application Instructions` are for your check of the draft; the agent does not act on them.

@@ -42,7 +42,7 @@ Any missing value is written as `null`, except the description, which is hashed 
 ## 3. Sheet rules (Workflow 10)
 
 - New rows start as `Pending`. For an existing row, the sync never writes Human Decision or User Notes back
-  from its read. The only exception is a **reset to Pending**.
+  from its read. The only exceptions are a **reset to Pending** and a **confirmation** (below).
 - **Material change**: the row's review fingerprint differs from the current one. This also covers a missing or
   v1 (`fp-`) fingerprint, so the migration to v2 counts as a change. Any material fact may have changed,
   including the CV or the description.
@@ -50,6 +50,9 @@ Any missing value is written as `null`, except the description, which is hashed 
   - `Skip` and `Block Company` are kept as they are.
   - If the decision was Approve or the notes start with `ACKNOWLEDGED:`, the old row is kept as an
     `AUDIT|<id>|<stamp>` row.
+- **Confirmation in Email Verification** (Workflow 16) is a human approval: when `verification.confirmed_at` is new for the row, the sync writes
+  `Approve`, `ACKNOWLEDGED: posting and e-mail confirmed … <confirmed_at>` (above existing notes) and the Decision Date. Each confirmation counts
+  once, so a later material change still resets the row. `Skip` and `Block Company` win. A clean, undecided job stays Pending for the automatic policy (4c).
 - **Concurrent edits**: a reset carries `_seen_decision`. After a re-read just before writing, `Guard Resets`
   drops the reset if the sheet no longer shows that decision.
 - **Stale acknowledgement**: an acknowledgement equal to the User Notes in the job's latest AUDIT row does not
@@ -139,7 +142,7 @@ Not a human approval and never written into a human column. Enabled only by `aut
 
 - **Job (WF11)**: a Review Queue row with Human Decision Pending/empty whose fresh WF09 job passes `policyBlockers()`
   (`scripts/approval-contract.mjs`, copies in WF11/WF12/WF14): queue `READY_FOR_APPROVAL`, matching `ELIGIBLE`, `cv_match_score` ≥ the
-  profile's minimum (`POLICY_MIN_SCORE`: fullstack 75, every other profile 85),
+  profile's minimum (`POLICY_MIN_SCORE`: 75),
   no missing mandatory qualifications, no review warnings (incl. daily capacity), `manual_review = false`, duplicate `NEW`, verified
   e-mail route (with EMAIL and PORTAL available the policy chooses EMAIL), and the row's Review Fingerprint is one WF10 wrote for these
   facts. Export record: `approval.approved_via = "auto-policy/v1"`, `approved_at` = first decision time (kept while the facts are

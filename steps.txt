@@ -19,3 +19,8 @@ systemctl --user stop job-agent-daily.service
 start cnx :
 systemctl --user enable --now job-agent-daily.timer
 systemctl --user start --no-block job-agent-daily.service
+
+----------------------
+node scripts/daily-run.mjs rerun
+
+node scripts/daily-run.mjs run

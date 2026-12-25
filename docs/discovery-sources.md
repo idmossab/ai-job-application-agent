@@ -43,7 +43,9 @@ posting or the employer's site links to them (`crawl.ats_hosts` in `config/verif
 1. Sources run in parallel and fail independently (`sources.<name>.error` in the output). Employer boards with one host name per company
    run last and with little parallelism, because a home router answers DNS slowly.
 2. Employer boards rotate: `PILOT_ATS_MINUTES` (8) per run, the next run continues where the last one stopped. Relevant jobs of boards not read
-   today stay for 14 days while their page is still open.
+   today stay for 14 days while their page is still open; an unreachable page is left out that day and tried again,
+   a page that is gone (HTTP 404/410) is dropped. Applications with documents
+   but no Gmail draft yet also stay (up to 30 days, until the posting closes), so a list that misses them does not revoke their approval.
 3. `local-files/jobs/discovery-cache.json` keeps pages for 7 days. Deleting it only costs time.
 4. Duplicates are merged across sources before matching; the kept job keeps the other posting's employer links and application address. A
    further job at a company that already has a Gmail draft, or the same text in another city, is flagged as a possible duplicate: a human decides.

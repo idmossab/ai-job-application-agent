@@ -8,6 +8,8 @@
 // _seen_decision; the Guard Resets node drops the reset if the sheet no longer shows that decision just before writing.
 // Skip and Block Company are never reset. An acknowledgement equal to the notes kept in the latest AUDIT row for the
 // job was written for superseded facts and does not count.
+// A confirmation in the Email Verification tab (verification.confirmed_at) is the reviewer's approval of the posting: it is written as
+// Approve + acknowledgement, once per confirmation. Changed facts reset it like any approval; Skip and Block Company always win.
 
 const COLS = ['Application ID', 'Company', 'Job Title', 'Location', 'Job URL', 'CV Profile', 'Match Score',
   'Priority', 'Matching Decision', 'Matched Skills', 'Missing Requirements', 'Review Reasons',
@@ -20,6 +22,7 @@ const OK_HISTORY = ['', 'Ready - awaiting approval'];
 const OK_DUP = ['NEW', 'EXISTING_UNSENT']; // allowlist: anything else (blocked, sent, draft, unknown) is excluded
 const ACK = /^ACKNOWLEDGED:\s*\S.{9,}/;
 const ISO_UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z$/;
+const CONFIRMED_NOTE = 'ACKNOWLEDGED: posting and e-mail confirmed by the reviewer in Email Verification, ';
 const APPROVED = 'Approved for document preparation only - revalidate job, profile, duplicates and blocklist first. Never sends.';
 
 // Compact SHA-256 (pure JS, UTF-8)
@@ -194,7 +197,14 @@ function plan(jobs, existing, ctx) {
       audited.set(String(job.application_id), { st: stamp, notes });
       stats.audits++;
     }
-    if (changed && decision === 'Approve') {
+    // A job the automatic policy can take (clean and undecided) is left to it: its documents then need no separate approval.
+    const conf = v.confirmed_at && !notes.includes(v.confirmed_at) && !del.error &&
+      (decision === 'Approve' || (decision === 'Pending' && (manual || job.duplicate_check !== 'NEW')));
+    if (conf) {
+      Object.assign(row, { 'Human Decision': 'Approve', 'User Notes': CONFIRMED_NOTE + v.confirmed_at + (notes ? '\n' + notes : ''), 'Decision Date': nowIso,
+        _seen_decision: String(old['Human Decision'] || ''), _seen_notes: notes, 'Preparation Status': APPROVED });
+      stats.confirmed = (stats.confirmed || 0) + 1;
+    } else if (changed && decision === 'Approve') {
       stats.invalidated++;
       Object.assign(row, { 'Human Decision': 'Pending', 'Decision Date': '', _seen_decision: 'Approve',
         'Preparation Status': 'Re-approval required - material facts changed (previous decision in audit row)' });

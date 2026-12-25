@@ -17,7 +17,8 @@ const checks = {
     const s = byId.get(String(r['Application ID'])) || {};
     return Object.keys(r).every(c => same(s[c], r[c]));
   }),
-  resets_are_pending: written.filter(r => 'Human Decision' in r).every(r => r['Human Decision'] === 'Pending' || String(r['Application ID']).startsWith('AUDIT|')),
+  decisions_only_reset_or_confirmed: written.filter(r => 'Human Decision' in r).every(r => r['Human Decision'] === 'Pending' || String(r['Application ID']).startsWith('AUDIT|') ||
+    (r['Human Decision'] === 'Approve' && /^ACKNOWLEDGED: posting and e-mail confirmed by the reviewer in Email Verification, \d{4}-/.test(r['User Notes']))),
   decision_dates_iso_or_empty: written.filter(r => 'Decision Date' in r && !String(r['Application ID']).startsWith('AUDIT|')).every(r => r['Decision Date'] === '' || ISO_UTC.test(r['Decision Date'])),
   scores_numeric: live.every(r => r['Match Score'] === '' || Number.isFinite(Number(r['Match Score']))),
   decisions_valid: sheet.every(r => ['Pending', 'Approve', 'Skip', 'Block Company'].includes(r['Human Decision']))

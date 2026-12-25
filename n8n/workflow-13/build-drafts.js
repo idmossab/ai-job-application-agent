@@ -155,14 +155,16 @@ function evaluateTest(f, me) {
   return out;
 }
 
+// Real applications get one draft per application, whatever the document version; TEST drafts are per key.
+const dupKey = x => (x.source === 'REAL' ? x.application_id : x.key);
 function dupState(key, created, pending) { return created.has(key) ? 'DUPLICATE' : pending.has(key) ? 'BLOCKED' : 'NEW'; }
 
 // ---------- Real run ----------
 const me = String($('Get Gmail Profile').first().json.emailAddress || '').trim().toLowerCase();
 const ledger = files('Load Draft Ledger');
 if (ledger.some(x => x.parse_error)) throw new Error('A draft ledger file is unreadable: nothing created (an incomplete ledger could duplicate drafts).');
-const created = new Set(ledger.filter(x => x.json && x.json.schema === 'gmail-draft/v1').map(x => x.json.key));
-const pending = new Set(ledger.filter(x => x.json && x.json.schema === 'gmail-draft-pending/v1').map(x => x.json.key));
+const created = new Set(ledger.filter(x => x.json && x.json.schema === 'gmail-draft/v1').map(x => dupKey(x.json)));
+const pending = new Set(ledger.filter(x => x.json && x.json.schema === 'gmail-draft-pending/v1').map(x => dupKey(x.json)));
 const byDir = groupByDir(files('Load Documents'));
 let cands = [];
 if (cfg.mode === 'TEST') {
@@ -186,12 +188,13 @@ for (const c of cands) {
   if (!c.ok) r.status = 'REJECTED';
   else if (/[\r\n]/.test(c.message.to + c.message.subject)) { r.status = 'REJECTED'; r.reasons.push('line break in recipient or subject'); }
   else {
-    const st = dupState(c.key, created, pending);
-    if (st === 'DUPLICATE') { r.status = 'DUPLICATE'; r.reasons.push('draft already created (draft ledger)'); }
+    const st = dupState(dupKey(c), created, pending);
+    if (st === 'DUPLICATE') { r.status = 'DUPLICATE'; r.reasons.push('draft already created for this application, or planned in this run (draft ledger)'); }
     else if (st === 'BLOCKED') { r.status = 'BLOCKED'; r.reasons.push('an earlier attempt has no ledger entry: check Gmail Drafts manually before removing the pending marker'); }
     else if (plan.length >= max) { r.status = 'OVER_LIMIT'; r.reasons.push('over the draft limit (max_drafts ' + cfg.max_drafts + ', daily_draft_limit ' + daily + ', created today ' + usedToday + ')'); }
     else {
       r.status = 'PLANNED';
+      created.add(dupKey(c));
       const m = buildMime(Object.assign({ key: c.key }, c.message));
       plan.push({ key: c.key, source: c.source, application_id: c.application_id, version: c.version, job: c.job || null, to: c.message.to, subject: c.message.subject,
         text: c.message.text, html: c.message.html, attachments: c.message.attachments.map(a => ({ name: a.name, sha256: a.sha256, bytes: a.bytes })),
@@ -238,7 +241,8 @@ const T = {};
   const byDirS = new Map(Object.entries(cases).map(([t, [fo]]) => mkFiles('APP-SYN' + t, fo)));
   const ctxS = { autoPolicy: true, appsDir: SD, revoked: new Map([['APP-SYNE7', { revoked_at: '2026-12-17T11:00:00Z' }]]) };
   T.real = Object.fromEntries(Object.entries(cases).map(([t, [, ro]]) => { const e = evaluateReal(recOf('APP-SYN' + t, ro), byDirS, t === 'E16' ? Object.assign({}, ctxS, { autoPolicy: false }) : ctxS); return [t, { ok: !!e.ok, reasons: e.reasons, attachments: e.message ? e.message.attachments.map(a => a.name) : null }]; }));
-  T.dup = { created: dupState('k1', new Set(['k1']), new Set()), pending: dupState('k2', new Set(), new Set(['k2'])), fresh: dupState('k3', new Set(), new Set()) };
+  T.dup = { created: dupState('k1', new Set(['k1']), new Set()), pending: dupState('k2', new Set(), new Set(['k2'])), fresh: dupState('k3', new Set(), new Set()),
+    other_version: dupState(dupKey({ source: 'REAL', application_id: 'APP-SYN1', key: 'APP-SYN1-v2' }), new Set([dupKey({ source: 'REAL', application_id: 'APP-SYN1', key: 'APP-SYN1-v1' })]), new Set()) };
   const subj = 'Bewerbung als E-Mail-Marketing-Manager (m/w/d) – Größe äöüß ÄÖÜ';
   const enc = encodeHeader(subj), m = buildMime({ key: 'syn', to: 'a@fictional.example', subject: subj, text: 'Grüße\nTest', html: '<p>Grüße</p>',
     attachments: ATT.map(n => ({ name: n, b64: pdf(n).toString('base64') })) });

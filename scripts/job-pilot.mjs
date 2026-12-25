@@ -17,15 +17,16 @@ import { loadProfile, bestProfile, duplicateOf, companyKey, normTitle, city, pat
 const env = process.env;
 const CO = env.CAREER_OPS_DIR || join(env.HOME, 'Desktop/career-ops');
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = env.PILOT_OUT || join(ROOT, 'local-files/jobs/pilot-jobs-v2.json');
-const HISTORY = env.PILOT_HISTORY || join(ROOT, 'local-files/imports/applications.json');
+const LF = env.LOCAL_FILES || join(ROOT, 'local-files');
+const OUT = env.PILOT_OUT || join(LF, 'jobs/pilot-jobs-v2.json');
+const HISTORY = env.PILOT_HISTORY || join(LF, 'imports/applications.json');
 const LIMIT = Number(env.PILOT_LIMIT || 150);
 const DAYS = Number(env.PILOT_DAYS || 30);
 const PERSONIO_BOARDS = Number(env.PILOT_PERSONIO_BOARDS ?? Infinity);
 const ATS_MINUTES = Number(env.PILOT_ATS_MINUTES || 8);
 const MAX_AGE_DAYS = Number(env.PILOT_MAX_AGE_DAYS || 90);
 // Default: every discovery profile whose CV profile is approved (an unreviewed CV gets no discovery slots); PILOT_PROFILE overrides.
-const cvApproved = (id) => { try { return JSON.parse(readFileSync(join(ROOT, 'local-files/profiles', id + '.json'), 'utf8')).meta.status === 'approved'; } catch { return false; } };
+const cvApproved = (id) => { try { return JSON.parse(readFileSync(join(LF, 'profiles', id + '.json'), 'utf8')).meta.status === 'approved'; } catch { return false; } };
 const PROF_IDS = env.PILOT_PROFILE ? env.PILOT_PROFILE.split(',').map((s) => s.trim()) : ['email-marketing', 'fullstack'].filter(cvApproved);
 if (!PROF_IDS.length) throw new Error('no discovery profile with an approved CV profile');
 const PROFS = PROF_IDS.map(loadProfile);
@@ -68,9 +69,10 @@ const historyLike = (j) => [...history.values()].find((r) => companyKey(PROF, r.
   && normTitle(r['Job Title']) === normTitle(j.title) && city(r.Location) === city(j.location)) || null;
 
 // Jobs that already have a Gmail draft are not in the history until they are sent: the same vacancy from another source is flagged.
-const drafted = (() => { try { return readdirSync(join(ROOT, 'local-files/delivery/drafts')).filter((f) => /^APP-[0-9A-F]{10}-v\d+\.json$/.test(f)).map((f) => {
+const drafted = (() => { try { return readdirSync(join(LF, 'delivery/drafts')).filter((f) => /^APP-[0-9A-F]{10}-v\d+\.json$/.test(f)).map((f) => {
   const [, id, v] = /^(APP-[0-9A-F]{10})-(v\d+)/.exec(f);
-  return { application_id: id, ...JSON.parse(readFileSync(join(ROOT, 'local-files/applications', id, v, 'cover-letter.json'), 'utf8')).job };
+  let job = {}; try { job = JSON.parse(readFileSync(join(LF, 'applications', id, v, 'cover-letter.json'), 'utf8')).job; } catch {} // still drafted, company unknown
+  return { application_id: id, ...job };
 }); } catch { return []; } })();
 
 const stats = {};
@@ -110,7 +112,7 @@ function add(src, job) {
     ...(like && { possible_history_match: { application_id: like['Application ID'], status: like['Application Status'] } }),
     fetched_at: now(),
   };
-  for (const d of drafted) if (d.application_id !== rec.application_id && companyKey(PROF, d.company) === companyKey(PROF, rec.company)) // any job there: a human decides on a second application
+  for (const d of drafted) if (d.company && d.application_id !== rec.application_id && companyKey(PROF, d.company) === companyKey(PROF, rec.company)) // any job there: a human decides on a second application
     (rec.possible_duplicates ??= []).push({ application_id: d.application_id, company: d.company, reason: 'Gmail draft exists' });
   for (const [k, other] of results) {
     const d = duplicateOf(PROF, rec, other);
@@ -138,7 +140,7 @@ function add(src, job) {
 
 // Page and detail cache: an unchanged posting is fetched once, so more sources fit into one run. pool = relevant jobs of rotated
 // employer boards (a board is not read every day), cursor = next board per ATS. Public posting data only.
-const CACHE = env.PILOT_CACHE || join(ROOT, 'local-files/jobs/discovery-cache.json');
+const CACHE = env.PILOT_CACHE || join(LF, 'jobs/discovery-cache.json');
 const cache = { pages: {}, pool: {}, cursor: {}, ...(() => { try { return JSON.parse(readFileSync(CACHE, 'utf8')); } catch { return {}; } })() };
 const DAY = 864e5, TTL = 7; // days; the live listing proves that a cached posting is still open
 async function cached(key, load, ttl = TTL) {
@@ -157,9 +159,11 @@ const guard = (fn) => async (url, opts) => {
   return fn(url, opts);
 };
 const gctx = { ...ctx, fetchJson: guard(ctx.fetchJson), fetchText: guard(ctx.fetchText), fetchResponse: guard(ctx.fetchResponse) };
-// JobPosting JSON-LD gives the full description; null when absent, unreachable or disallowed.
+const gone = (e) => [404, 410].includes(e?.status);
+// JobPosting JSON-LD gives the full description; null when absent, unreachable or disallowed; an expired posting when the page is gone.
 const jobPosting = (url, ttl) => cached(url, async () => {
-  const html = await gctx.fetchText(url, { redirect: 'error', timeoutMs: 15_000 }).catch(() => null);
+  const html = await gctx.fetchText(url, { redirect: 'error', timeoutMs: 15_000 }).catch((e) => (gone(e) ? { gone: true } : null));
+  if (html?.gone) return { validThrough: '1970-01-01' };
   for (const m of (html || '').matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
     try {
       const p = flattenJsonLd(JSON.parse(m[1])).find(isJobPosting);
@@ -197,7 +201,6 @@ const baDetails = (refnr) => ctx.fetchJson(`https://rest.arbeitsagentur.de/jobbo
   { headers: { 'X-API-Key': 'jobboerse-jobsuche', accept: 'application/json' }, redirect: 'error', timeoutMs: 12_000 });
 // Closed only on proof (gone or expired); an unreachable page proves nothing.
 const closed = async (j) => {
-  const gone = (e) => [404, 410].includes(e?.status);
   if (j.source === 'arbeitsagentur') return baDetails(j.job_id.split(':').slice(1).join(':')).then(() => false, gone);
   return gctx.fetchText(j.job_url, { timeoutMs: 15_000 }).then((h) => { const m = /"validThrough"\s*:\s*"([^"]+)"/.exec(h); return !!m && Date.parse(m[1]) < Date.now() - DAY; }, gone);
 };
@@ -322,9 +325,14 @@ for (const [ats, width] of Object.entries(ATS)) SOURCES[ats] = async (out) => {
     if (bestProfile(PROFS, j).rel.keep) cache.pool[j.job_url] = { job: j, board: h.board, seen: Date.now() };
   }
   // Boards not read today: their known relevant jobs stay for 14 days while the posting page (re-read daily) is still open.
+  const poolUntil = Date.now() + 3 * 6e4; // slow pages must not eat the step timeout; the rest stays in the pool
   for (const [url, e] of Object.entries(cache.pool)) {
     if (e.job.source !== ats || out.some((j) => j.job_url === url)) continue;
-    if (read.has(e.board) || Date.now() - e.seen > 14 * DAY || !(await fromPage(ats, { url, method }, 1))) { delete cache.pool[url]; continue; } // closed or not confirmable
+    const listed = read.has(e.board) && hits.some((h) => h.url === url); // read today and still listed, but its page failed above
+    if ((read.has(e.board) && !listed) || Date.now() - e.seen > 14 * DAY) { delete cache.pool[url]; continue; }
+    if (Date.now() > poolUntil) continue;
+    const unread = s.unverified || 0;
+    if (!(await fromPage(ats, { url, method }, 1))) { if ((s.unverified || 0) === unread) delete cache.pool[url]; continue; } // unreachable proves nothing: left out today, tried again tomorrow
     s.carried_over = (s.carried_over || 0) + 1; out.push(e.job);
   }
 };
@@ -358,12 +366,13 @@ const byRank = (a, b) => rank(b) - rank(a) || String(b.published_date).localeCom
 const share = Math.ceil(LIMIT / PROFS.length), sorted = all.sort(byRank);
 const picked = PROFS.flatMap((p) => sorted.filter((j) => j.discovery_profile === p.profile).slice(0, share));
 const jobs = [...picked, ...sorted.filter((j) => !picked.includes(j))].slice(0, LIMIT).sort(byRank);
-// Jobs of the Email Verification tab (Workflow 16) stay in the dataset while the human looks up the address, also when today's lists or the
-// limit miss them: up to 30 days, or until the posting is closed.
+// Jobs of the Email Verification tab (Workflow 16) and applications with documents but no Gmail draft yet stay in the dataset, also when
+// today's lists or the limit miss them (Workflow 11 revokes the approval of a missing job): up to 30 days, or until the posting is closed.
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
-const keepOpen = new Set(readJson(env.PILOT_MANUAL || join(ROOT, 'local-files/jobs/manual-verification.json'))?.open || []);
+const prepared = (() => { try { return readdirSync(join(LF, 'applications')); } catch { return []; } })().filter((id) => !drafted.some((d) => d.application_id === id));
+const keepOpen = new Set([...(readJson(env.PILOT_MANUAL || join(LF, 'jobs/manual-verification.json'))?.open || []), ...prepared]);
 if (keepOpen.size) for (const j of [...all, ...(readJson(OUT)?.jobs || [])]) {
-  if (!keepOpen.has(j.application_id) || jobs.some((x) => x.application_id === j.application_id)) continue;
+  if (!keepOpen.has(j.application_id) || jobs.some((x) => x.application_id === j.application_id) || lookup(j.job_url)?.['Application Status'] === 'Applied') continue;
   if (all.includes(j)) { jobs.push(j); continue; }
   const since = j.carried_since || now();
   if (Date.now() - Date.parse(since) < 30 * DAY && !(await closed(j))) jobs.push({ ...j, carried_since: since });

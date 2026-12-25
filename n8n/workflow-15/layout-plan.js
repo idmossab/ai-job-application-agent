@@ -23,13 +23,6 @@ if (!have.length) {
   list('Response Status', ['Response Received', 'Interview', 'Rejected', 'Offer Received', 'Withdrawn']);
   for (const b of A.bandedRanges || []) if (b.range.endColumnIndex === s) requests.push({ updateBanding: { bandedRange: { bandedRangeId: b.bandedRangeId, range: { ...b.range, endColumnIndex: e } }, fields: 'range' } });
   if (A.basicFilter && A.basicFilter.range.endColumnIndex === s) requests.push({ setBasicFilter: { filter: { ...A.basicFilter, range: { ...A.basicFilter.range, endColumnIndex: e } } } });
-  let index = (A.conditionalFormats || []).length;
-  const rule = (c, condition, bg, fg) => requests.push({ addConditionalFormatRule: { index: index++, rule: { ranges: [body(col(c))], booleanRule: { condition, format: { backgroundColorStyle: rgb(...bg), textFormat: { bold: true, foregroundColorStyle: rgb(...fg) } } } } } });
-  const eq = v => ({ type: 'TEXT_EQ', values: [{ userEnteredValue: v }] }), P = letter(col('Follow-up Date')), U = letter(col('Tracking Status')), due = [[255, 224, 178], [138, 75, 0]];
-  for (const [v, bg, fg] of [['Documents Ready', [255, 244, 206], [122, 90, 0]], ['Draft Created', [232, 234, 237], [60, 64, 67]], ['Awaiting Portal Submission', [255, 244, 206], [122, 90, 0]], ['Applied', [210, 227, 252], [23, 78, 166]],
-    ['Response Received', [210, 227, 252], [23, 78, 166]], ['Interview', [233, 221, 251], [91, 42, 153]], ['Rejected', [250, 210, 207], [165, 14, 14]], ['Offer Received', [206, 234, 214], [13, 101, 45]], ['Withdrawn', [218, 220, 224], [32, 33, 36]], ['Follow-up Required', ...due]]) rule('Tracking Status', eq(v), bg, fg);
-  rule('Follow-up Date', { type: 'CUSTOM_FORMULA', values: [{ userEnteredValue: '=AND(ISNUMBER($' + P + '2),$' + P + '2<=TODAY(),OR($' + U + '2="Applied",$' + U + '2="Follow-up Required"))' }] }, ...due); // live, also between runs
-  rule('Tracking Alert', { type: 'TEXT_STARTS_WITH', values: [{ userEnteredValue: 'OVERDUE' }] }, [250, 210, 207], [165, 14, 14]);
 }
 // Dashboard block
 const D = valuesOf('Dashboard'), title = 'Application tracking', present = String((D[1] || [])[0] || '') === title;

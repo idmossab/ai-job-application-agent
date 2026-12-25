@@ -15,8 +15,9 @@ tail -100 "local-files/logs/daily-$(date +%F).log"
 
 echo
 echo "=== WORKFLOW LOGS ==="
-find "local-files/logs/runs/$(date +%F)" -type f \
-  -exec sh -c 'echo "=== $1 ==="; tail -50 "$1"' _ {} \;
+# Oldest first, with the time: <step>.failed.out may be older than a later success.
+find "local-files/logs/runs/$(date +%F)" -type f -printf '%T@ %p\n' | sort -n | cut -d' ' -f2- |
+  while IFS= read -r f; do echo "=== $f ($(date -r "$f" +%T)) ==="; tail -50 "$f"; done
 
 echo
 echo "=== AUTOMATION STATUS ==="

@@ -23,6 +23,7 @@ t('policy approval with changed documents rejected', !R.E17.ok && /final documen
 t('policy approval needs Workflow 12 AUTO_APPROVED', !R.E18.ok && /final document approval/.test(R.E18.reasons.join()), R.E18.reasons);
 t('existing draft is a duplicate', T.dup.created === 'DUPLICATE', T.dup);
 t('incomplete earlier attempt blocks', T.dup.pending === 'BLOCKED', T.dup);
+t('another document version of a drafted application is a duplicate', T.dup.other_version === 'DUPLICATE', T.dup);
 t('new key allowed', T.dup.fresh === 'NEW', T.dup);
 for (const k of ['subject_roundtrip', 'encoded_words_short', 'raw_is_base64url', 'raw_roundtrip', 'has_plain_and_html', 'lines_ok']) t('MIME ' + k, T.mime[k] === true, T.mime[k]);
 t('MIME two PDF attachments', T.mime.attachments === 2, T.mime.attachments);

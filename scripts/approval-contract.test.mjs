@@ -161,6 +161,29 @@ assert.ok(s.rows.filter(r => /^AUDIT\|SYN-L/.test(r['Application ID'])).map(r =>
 human(sheet, 'SYN-LK', 'Approve'); sync([A3, M2, P, ...LJ], sheet);
 assert.match(row(sheet, 'SYN-LK')['Preparation Status'], /Approval incomplete/, 'pre-migration ACK does not count');
 
+// A confirmation in Email Verification is the approval: once per confirmation, never against a Skip, never after the facts changed.
+{
+  const sh = [], T1 = '2030-01-01T08:00:00.000Z', T2 = '2030-01-05T08:00:00.000Z', NONE = { status: 'NOT_FOUND', channels: [], fact_channels: [] };
+  const ver = (at, mail = 'jobs@example.org') => ({ status: 'VERIFIED', detail: 'confirmed by hand', channels: ['EMAIL'], fact_channels: ['EMAIL'], email: mail, fact_email: mail, preferred_channel: 'EMAIL', vacancy_url: 'https://jobs.example.org/x', attachments: { documents: [], grouping: [] }, confirmed_at: at });
+  const mk = (id, v, o = {}) => job(id, { queue: 'HIGH_PRIORITY_REVIEW', matching_decision: 'MANUAL REVIEW', verification: v, ...o }), ids = ['SYN-C', 'SYN-CS', 'SYN-CA'], all = (v, o) => ids.map(i => mk(i, v, o));
+  sync(all(NONE), sh); human(sh, 'SYN-CS', 'Skip'); human(sh, 'SYN-CA', 'Approve', 'my own note');
+  sync(all(NONE), sh); assert.match(row(sh, 'SYN-CA')['Preparation Status'], /Approval incomplete/);
+  let r = sync(all(ver(T1)), sh);
+  for (const id of ['SYN-C', 'SYN-CA']) { const x = row(sh, id); assert.equal(x['Human Decision'], 'Approve'); assert.ok(x['User Notes'].startsWith('ACKNOWLEDGED: ') && x['User Notes'].includes(T1)); assert.equal(x['Decision Date'], r.iso); assert.match(x['Preparation Status'], APPROVED); }
+  assert.match(row(sh, 'SYN-CA')['User Notes'], /\nmy own note$/); assert.equal(row(sh, 'SYN-CS')['Human Decision'], 'Skip'); assert.equal(row(sh, 'SYN-CS')['User Notes'], '');
+  const check = p => node(src('validate-sync.js'), { $: () => ({ first: () => ({ json: { ...p, existing_ids: sh.map(x => x['Application ID']), stats: {} } }) }), $input: { all: () => sh.map(json => ({ json })) } })[0].json;
+  assert.equal(check(r).result, 'PASSED', JSON.stringify(check(r).failed_checks));
+  const date = r.iso; sync(all(ver(T1)), sh); assert.equal(row(sh, 'SYN-C')['Decision Date'], date, 'approved once, date kept');
+  sync(all(ver(T1), { description: A.description + ' New facts.' }), sh); sync(all(ver(T1), { description: A.description + ' New facts.' }), sh);
+  assert.equal(row(sh, 'SYN-C')['Human Decision'], 'Pending', 'changed job: the old confirmation does not count again');
+  // The human skips between read and write: the approval is dropped completely.
+  const before = structuredClone(sh); human(sh, 'SYN-C', 'Skip'); sync(all(ver(T2), { description: A.description + ' New facts.' }), sh, before);
+  assert.equal(row(sh, 'SYN-C')['Human Decision'], 'Skip'); assert.ok(!row(sh, 'SYN-C')['User Notes'].includes(T2)); assert.equal(row(sh, 'SYN-C')['Decision Date'], '');
+  assert.equal(row(sh, 'SYN-CA')['Human Decision'], 'Approve', 'a new confirmation approves the changed job');
+  // A clean job stays Pending: the automatic policy takes it.
+  const cl = [job('SYN-CL', { verification: NONE })], c2 = [job('SYN-CL', { verification: ver(T1) })]; sync(cl, sh); sync(c2, sh); assert.equal(row(sh, 'SYN-CL')['Human Decision'], 'Pending');
+}
+
 // Stale / unavailable rows: only the status is written; a concurrent decision edit survives.
 sheet.push({ 'Application ID': 'SYN-GONE', 'Human Decision': 'Approve', 'User Notes': '', 'Decision Date': approvedAt, 'Preparation Status': APPROVED.source, 'Review Fingerprint': 'fp2-000000000000000000000000' });
 const snap2 = structuredClone(sheet);

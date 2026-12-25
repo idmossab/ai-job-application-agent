@@ -338,24 +338,29 @@ assert.equal(lib11(rec), nodeApproval(rec));
   assert.deepEqual([size('max_size_35000kb', 17.5e6), size('max_size_35000kb', 17.6e6), size('max_size_35000kb', undefined), size('pdf_only', undefined)], [0, 1, 1, 0]);
 }
 
-// WF16 Email Verification: only jobs blocked by the missing address, human cells never written, explicit confirmation only.
+// WF16 Email Verification: every live job with score >= 75, human cells never written, explicit confirmation only.
 {
-  const H = ['Application ID', 'Company', 'Job Title', 'Score', 'Job URL', 'Manual Email', 'Evidence URL', 'Application Instructions', 'Verification Decision', 'Status'];
-  const QH = ['Application ID', 'Company', 'Job Title', 'Job URL', 'CV Profile', 'Match Score', 'Matching Decision', 'Missing Requirements', 'Review Reasons', 'Historical Status', 'Human Decision', 'Preparation Status', 'Verified Application Email', 'Available Channels', 'Verification Status'];
+  const H = ['Application ID', 'Company', 'Job Title', 'Score', 'Job URL', 'Manual Email', 'Evidence URL', 'Application Instructions', 'Verification Decision', 'Status', 'Added Date', 'Sent Date'];
+  const QH = ['Application ID', 'Company', 'Job Title', 'Job URL', 'CV Profile', 'Match Score', 'Matching Decision', 'Missing Requirements', 'Review Reasons', 'Historical Status', 'Human Decision', 'Preparation Status', 'Verified Application Email', 'Available Channels', 'Verification Status', 'User Notes', 'Official Vacancy URL'];
   const YES = 'Confirmed - email application allowed', U = 'https://syn.example/job', ID = n => 'APP-MAIL000' + n;
   const q = (n, o = {}) => QH.map(h => o[h] ?? ({ 'Application ID': ID(n), Company: 'Fiktiv ' + n, 'Job Title': 'Dev', 'Job URL': U + n, 'CV Profile': 'fullstack', 'Match Score': 80, 'Matching Decision': 'ELIGIBLE', 'Review Reasons': 'ELIGIBLE with score 80\nLanguage warning (advisory, profile levels unchanged): x', 'Human Decision': 'Pending', 'Preparation Status': 'Awaiting human decision' })[h] ?? '');
-  const row = (n, mail = '', ev = '', dec = 'Pending', status = '', note = '') => [ID(n), 'Fiktiv ' + n, 'Dev', 80, U + n, mail, ev, note, dec, status];
-  const go = (tab, queue, { apps = [], prev } = {}) => run(code('16', 'Build Plan'), { 'Read Sheets': J({ valueRanges: [{ range: "'Email Verification'!A1:J9", values: [H, ...tab] }, { range: "'Review Queue'!A1:Z9", values: [QH, ...queue] }, { range: 'Applications!A1:Z9', values: [['Application ID', 'Tracking Status'], ...apps] }] }),
+  const row = (n, mail = '', ev = '', dec = 'Pending', status = '', note = '') => [ID(n), 'Fiktiv ' + n, 'Dev', 80, U + n, mail, ev, note, dec, status, '2026-12-20', ''];
+  const go = (tab, queue, { apps = [], prev } = {}) => run(code('16', 'Build Plan'), { 'Read Sheets': J({ valueRanges: [{ range: "'Email Verification'!A1:J9", values: [H, ...tab] }, { range: "'Review Queue'!A1:Z9", values: [QH, ...queue] }, { range: 'Applications!A1:Z9', values: [['Application ID', 'Tracking Status', 'Applied Date'], ...apps] }] }),
     'Parse Previous Confirmations': J(prev ? { data: prev } : { error: 'none' }) })[0].json;
   const status = (p, n) => p.patches.find(x => x.id === ID(n))?.set.Status;
   let p = go([], [q(1), q(2, { 'Match Score': 74 }), q(3, { 'CV Profile': 'email-marketing', 'Match Score': 74 }), q(4, { 'Missing Requirements': 'x' }), q(5, { 'Verified Application Email': 'a@b.de', 'Verification Status': 'VERIFIED (2026-12-19)' }), q(6, { 'Matching Decision': 'MANUAL REVIEW' }), q(7, { 'Preparation Status': 'Stale - x' }), q(8, { 'Historical Status': 'Ready' }),
     q(9, { 'Matching Decision': 'MANUAL REVIEW', 'Match Score': 60, 'Human Decision': 'Approve' })]);
-  assert.deepEqual(p.patches.map(x => x.id), [ID(1), ID(9)], 'only blocked by the address, or approved by the human'); assert.equal(p.confirmed_key, 'none'); assert.deepEqual(p.open, [ID(1), ID(9)]);
+  const want = [1, 4, 5, 6, 8, 9].map(ID); assert.deepEqual(p.patches.map(x => x.id), want, 'score, or approved by the human; never stale'); assert.equal(p.confirmed_key, 'none'); assert.deepEqual(p.open, want);
+  assert.match(status(p, 5), /nothing to do/); assert.match(status(p, 4), /^Waiting/);
+  assert.equal(go([], [q(1, { 'Human Decision': 'Skip' }), q(2, { 'Human Decision': 'Block Company' }), q(3)], { apps: [[ID(3), 'Applied']] }).patches.length, 0, 'skipped, blocked and applied jobs stay out');
+  // A manual-review job whose address was found: prefilled, the human only confirms.
+  p = go([], [q(1, { 'Matching Decision': 'MANUAL REVIEW', 'Verified Application Email': 'a@b.de', 'Verification Status': 'VERIFIED (2026-12-19)', 'Official Vacancy URL': U })]);
+  assert.deepEqual([p.patches[0].set['Manual Email'], p.patches[0].set['Evidence URL'], p.patches[0].set['Verification Decision'], p.records.length], ['a@b.de', U, 'Pending', 0]); assert.match(status(p, 1), /^E-mail entered/);
   p = go([], [q(1, { 'Human Decision': 'Approve', 'Verified Application Email': 'typed@f.example', 'Verification Status': 'NOT_FOUND' })]); // typed into the queue by hand: kept, not trusted
   assert.deepEqual([p.patches[0].set['Manual Email'], p.patches[0].set['Verification Decision'], p.records.length], ['typed@f.example', 'Pending', 0]);
   // Nothing counts without the explicit decision and complete evidence.
   p = go([row(1, 'jobs@f.example', U), row(2, '', U, YES), row(3, 'jobs@f.example', '', YES), row(4, 'a@f.example, b@f.example', U, YES), row(5, 'noreply@f.example', U, YES), row(6, 'jobs@f.example', U, 'Skip')], [1, 2, 3, 4, 5, 6].map(n => q(n)));
-  assert.equal(p.records.length, 0); assert.match(status(p, 1), /choose the Verification Decision/); for (const n of [2, 3, 4, 5]) assert.match(status(p, n), /^Incomplete: /); assert.equal(status(p, 6), 'Skipped by you');
+  assert.equal(p.records.length, 0); assert.match(status(p, 1), /choose the Verification Decision/); for (const n of [2, 3, 4, 5]) assert.match(status(p, n), /^Incomplete: /); assert.equal(status(p, 6), 'Skipped by you'); assert.deepEqual(p.skipped, [ID(6)]);
   p = go([row(1, ' jobs@f.example ', U, YES, '', 'max. 5 MB')], [q(1)]);
   const rec = p.records[0]; assert.deepEqual([rec.email, rec.evidence_url, rec.instructions, status(p, 1)], ['jobs@f.example', U, 'max. 5 MB', 'Confirmed - being processed']);
   // Confirmation time stays while the entry is unchanged, a changed address is a new confirmation; old ones expire.
@@ -363,24 +368,58 @@ assert.equal(lib11(rec), nodeApproval(rec));
   assert.equal(go([row(1, 'jobs@f.example', U, YES, '', 'max. 5 MB')], [q(1)], { prev }).records[0].confirmed_at, prev.records[0].confirmed_at);
   assert.notEqual(go([row(1, 'hr@f.example', U, YES, '', 'max. 5 MB')], [q(1)], { prev }).confirmed_key, go([row(1, 'jobs@f.example', U, YES, '', 'max. 5 MB')], [q(1)], { prev }).confirmed_key);
   p = go([row(1, 'jobs@f.example', U, YES), row(1, 'x@f.example', U, YES), row(2, 'a@f.example', U, YES), row(3)], [q(1), q(2, { 'Matching Decision': 'MANUAL REVIEW' })], { apps: [[ID(3), 'Draft Created']] });
-  assert.deepEqual(p.records.map(r => r.application_id), [ID(2)], 'duplicate rows are never confirmed'); assert.match(status(p, 2), /also needs your Approve/); assert.equal(status(p, 3), 'Draft Created'); assert.ok(!p.open.includes(ID(3)));
+  assert.deepEqual(p.records.map(r => r.application_id), [ID(2)], 'duplicate rows are never confirmed'); assert.equal(status(p, 2), 'Confirmed - being processed'); assert.equal(status(p, 3), 'Draft Created'); assert.ok(!p.open.includes(ID(3)));
+  // Workflow 10 reset the approval because the job changed: the same confirmation does not count again.
+  p = go([row(1, 'jobs@f.example', U, YES, '', 'max. 5 MB')], [q(1, { 'User Notes': 'ACKNOWLEDGED: x, ' + prev.records[0].confirmed_at })], { prev }); assert.match(status(p, 1), /^Confirm again \(the job changed\)/);
   // Guard: system cells only; a row edited meanwhile is left alone; the second run plans nothing.
   const tab = [H, row(1, 'me@f.example', U)], plan = go(tab.slice(1), [q(1), q(2)]), guard = vals => run(code('16', 'Guard Changes'), { 'Build Plan': J(plan) }, J({ values: vals }))[0].json;
   const g = guard(tab); assert.deepEqual(g.body.data.filter(d => /!J2|!A3|!I3/.test(d.range)).map(d => d.range), ["'Email Verification'!J2", "'Email Verification'!A3", "'Email Verification'!I3"]); assert.ok(!g.body.data.some(d => /![FGH]/.test(d.range)));
   assert.deepEqual(guard([H, row(1, 'other@f.example', U)]).skipped, [ID(1)]);
-  const after = structuredClone(tab); for (const d of g.body.data) { const [, c, r] = /!([A-Z])(\d+)$/.exec(d.range); (after[r - 1] ||= Array(10).fill(''))[c.charCodeAt(0) - 65] = d.values[0][0]; }
+  const after = structuredClone(tab); for (const d of g.body.data) { const [, c, r] = /!([A-Z])(\d+)$/.exec(d.range); (after[r - 1] ||= Array(12).fill(''))[c.charCodeAt(0) - 65] = d.values[0][0]; }
   const check = v => run(code('16', 'Validate Sync'), { 'Guard Changes': J(g), 'Re-read Before Write': J({ values: tab }) }, J({ values: v }))[0].json.result;
   assert.equal(check(after), 'PASSED'); const bad = structuredClone(after); bad[1][5] = 'changed'; assert.equal(check(bad), 'FAILED'); assert.equal(go(after.slice(1), [q(1), q(2)]).patches.length, 0, 'idempotent');
   const file = run(code('16', 'Confirmation File'), { Configuration: J(cfg('16')), 'Build Plan': J(go([row(1, 'jobs@f.example', U, YES)], [q(1)])) })[0];
   assert.equal(file.json.path, '/files/jobs/manual-verification.json'); assert.equal(JSON.parse(Buffer.from(file.binary.data.data, 'base64')).records.length, 1);
-  assert.equal(run(code('16', 'Setup Plan'), { Configuration: J(cfg('16')) }, J({ sheets: [{ properties: { title: 'Email Verification', sheetId: 5 } }] }))[0].json.create, false);
+  const setup = sheets => run(code('16', 'Setup Plan'), { Configuration: J(cfg('16')) }, J({ sheets }))[0].json;
+  const ev12 = { properties: { title: 'Email Verification', sheetId: 5, gridProperties: { columnCount: 12 } }, conditionalFormats: [{ x: '^(Waiting|Confirm again)' }, { x: '=$L2<>""' }] };
+  assert.equal(setup([ev12, { properties: { title: 'Review Queue', sheetId: 3 }, conditionalFormats: [{ x: 'INDIRECT("Applications!A:A")' }] }]).create, false, 'colours and columns are set up once');
+  { const old = [{}, {}], t = (title, sheetId) => ({ properties: { title, sheetId }, conditionalFormats: old });
+    const { requests } = setup([t('Email Verification', 5), t('Applications', 6), t('Dashboard', 7), t('Review Queue BACKUP 2026-12-18', 8), { properties: { title: 'Settings', sheetId: 9 } }]).body;
+    assert.deepEqual(requests.filter(r => r.deleteConditionalFormatRule).map(r => r.deleteConditionalFormatRule.sheetId), [5, 5, 6, 6, 7, 7], 'backup tabs untouched');
+    const add = requests.filter(r => r.addConditionalFormatRule).map(r => r.addConditionalFormatRule.rule); assert.deepEqual(add.map(r => r.ranges[0].sheetId), [6, 5, 5]); assert.equal(requests.length, 9);
+    const f = r => r.booleanRule.condition.values[0].userEnteredValue, yellow = new RegExp(/"(\^.*)"/.exec(f(add[1]))[1]), sent = new RegExp(/"(\^.*)"/.exec(f(add[0]))[1]);
+    for (const s of ['Waiting for your check', 'E-mail entered: x', 'Incomplete: x', 'Confirm again (x)']) assert.ok(yellow.test(s));
+    for (const s of ['Confirmed - being processed', 'Draft Created', 'Applied', 'E-mail verified automatically: nothing to do', 'Skipped by you']) assert.ok(!yellow.test(s));
+    assert.ok(sent.test('Applied') && sent.test('Interview') && !sent.test('Draft Created')); assert.equal(f(add[2]), '=$L2<>""', 'Email Verification: green once the Sent Date is filled'); }
+  { // Existing 10-column tab: two new header cells, its colour rules replaced, Review Queue gets the green "sent" rule; nothing else is deleted.
+    const ev = { properties: { title: 'Email Verification', sheetId: 5, gridProperties: { columnCount: 10 } }, conditionalFormats: [{ x: 'Confirm again' }, {}] };
+    const { requests } = setup([ev, { properties: { title: 'Review Queue', sheetId: 3 }, conditionalFormats: [{}] }, { properties: { title: 'Applications', sheetId: 6 }, conditionalFormats: [{}] }]).body;
+    assert.deepEqual(requests.find(r => r.appendDimension).appendDimension, { sheetId: 5, dimension: 'COLUMNS', length: 2 });
+    const hc = requests.find(r => r.updateCells).updateCells; assert.deepEqual([hc.start.columnIndex, hc.rows[0].values.map(v => v.userEnteredValue.stringValue)], [10, ['Added Date', 'Sent Date']]);
+    assert.deepEqual(requests.filter(r => r.deleteConditionalFormatRule).map(r => r.deleteConditionalFormatRule.sheetId), [5, 5]);
+    const add = requests.filter(r => r.addConditionalFormatRule).map(r => r.addConditionalFormatRule.rule); assert.deepEqual(add.map(r => r.ranges[0].sheetId), [5, 5, 3]);
+    assert.match(add[2].booleanRule.condition.values[0].userEnteredValue, /MATCH\("Tracking Status",INDIRECT\("Applications!1:1"\),0\)/); }
+  // Added Date on new rows and on old rows without one; Sent Date = Applied Date of a sent application (date serial -> YYYY-MM-DD).
+  p = go([[...row(1).slice(0, 10), '', ''], row(2), row(3)], [q(1), q(2), q(3), q(4)], { apps: [[ID(2), 'Applied', 46381], [ID(3), 'Draft Created', '']] });
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date()), set = n => p.patches.find(x => x.id === ID(n))?.set || {};
+  assert.deepEqual([set(1)['Added Date'], set(2)['Added Date'], set(4)['Added Date']], [today, undefined, today]); assert.deepEqual([set(2)['Sent Date'], set(3)['Sent Date']], ['2026-12-25', undefined]);
   const made = run(code('16', 'Setup Plan'), { Configuration: J(cfg('16')) }, J({ sheets: [] }))[0].json.body.requests; assert.deepEqual(made.find(r => r.updateCells).updateCells.rows[0].values.map(v => v.userEnteredValue.stringValue), H);
-  assert.ok(code('16', 'Build Plan').includes("{ default: 75, fullstack: 75 }") && contract.includes("{ default: 75, fullstack: 75 }"), 'same thresholds as the approval contract');
+  assert.ok(code('16', 'Build Plan').includes('MIN_SCORE = 75,') && contract.includes("{ default: 75, fullstack: 75 }"), 'same thresholds as the approval contract');
 
+  // WF12/WF14: an approval taken from an Email Verification confirmation (Workflow 10 note) gets its documents approved like a policy job.
+  for (const nn of ['12', '14']) {
+    const src = code(nn, nn === '12' ? 'Evaluate & Route' : 'Evaluate & Plan'), ok = new Function(/const CONFIRM_VIA.*\n/.exec(src)[0] + fn(src, 'confirmedApproval') + '; return confirmedApproval;')();
+    const r = (o = {}) => ({ manual_review: true, manual_review_ack: 'ACKNOWLEDGED: posting and e-mail confirmed by the reviewer in Email Verification, 2026-12-25T15:27:35.218Z', approval: { approved_via: 'review-queue-sheet' }, ...o });
+    assert.deepEqual([ok(r()), ok(r({ manual_review_ack: 'ACKNOWLEDGED: read it, fine' })), ok(r({ approval: { approved_via: 'auto-policy/v1' } })), ok(r({ manual_review: false })), ok(null)], [true, false, false, false, false], 'WF' + nn);
+  }
   // WF09: the confirmation becomes the verified e-mail route of exactly that vacancy.
   const man = new Function('C', fn(code('09', 'Build Review Queues'), 'manualDelivery') + '; return manualDelivery;')({ verification_max_age_days: 14 }), j = { company: 'Fiktiv 1', title: 'Dev' };
+  assert.ok(!/addConditionalFormatRule/.test(code('14', 'Setup Plan') + code('15', 'Layout Plan')));
   const none = { status: 'NOT_FOUND', detail: 'x', channels: [], fact_channels: [], email: null, fact_email: null, attachments: null }, m = { ...rec, confirmed_at: new Date().toISOString() }, d = (a = none, mm = m, jj = j) => man(jj, [ID(1)], [mm], a, Date.now());
   assert.deepEqual([d().status, d().email, d().channels, d().vacancy_url], ['VERIFIED', 'jobs@f.example', ['EMAIL'], U]);
+  assert.equal(d().confirmed_at, m.confirmed_at);
+  const auto = { ...none, status: 'VERIFIED', detail: '', channels: ['EMAIL'], fact_channels: ['EMAIL'], email: 'x@f.example', fact_email: 'x@f.example' }, sk = man(j, [ID(1)], [{ application_id: ID(1), skip: true }], auto, Date.now());
+  assert.deepEqual([sk.channels, sk.email, sk.fact_email, sk.detail], [[], null, null, 'skipped in Email Verification'], 'Skip also stops an automatically verified address');
   assert.equal(d(none, m, { ...j, title: 'Other' }).email, null); assert.equal(man(j, ['APP-OTHER001'], [m], none, Date.now()), none);
   assert.equal(d({ ...none, detail: 'e-mail refused by the employer' }).email, null); assert.equal(d({ ...none, status: 'ALREADY APPLIED' }).email, null);
   assert.deepEqual([d({ ...none, status: 'VERIFIED', fact_email: 'x@f.example', email: 'x@f.example', channels: ['EMAIL'] }).email], [null], 'conflict blocks');

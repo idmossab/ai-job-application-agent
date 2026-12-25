@@ -83,6 +83,8 @@ function verifiedDelivery(j, ids, recs, now) {
 // A human looked the address up and confirmed it in the Email Verification tab (Workflow 16): it becomes the e-mail route of this
 // vacancy. Same age limit; a refusal, a submission or a different automatically verified address still wins.
 function manualDelivery(j, ids, manual, auto, now) {
+  // Skip in that tab stops the vacancy, also when its address was verified automatically.
+  if (manual.some(m => m && m.skip && ids.includes(m.application_id))) return { ...auto, detail: 'skipped in Email Verification', channels: [], fact_channels: ['EMAIL'], email: null, fact_email: null, preferred_channel: null };
   const norm = s => String(s ?? '').trim().toLowerCase(), hits = manual.filter(m => m && ids.includes(m.application_id) && norm(m.company) === norm(j.company) && norm(m.title) === norm(j.title)), m = hits[0];
   if (hits.length !== 1 || auto.status === 'ALREADY APPLIED' || auto.detail === 'e-mail refused by the employer') return auto;
   if (auto.fact_email && norm(auto.fact_email) !== norm(m.email)) return { ...auto, detail: 'confirmed e-mail differs from the automatically verified one', channels: [], email: null, preferred_channel: null };
@@ -90,7 +92,7 @@ function manualDelivery(j, ids, manual, auto, now) {
   if (!(age >= -1) || !/^[^\s@<>()",;:]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(m.email || '') || !/^https?:\/\/\S+$/.test(m.evidence_url || '')) return auto;
   const ok = age <= C.verification_max_age_days;
   return { status: 'VERIFIED', detail: ok ? 'confirmed by hand' : 'confirmed e-mail is outdated', channels: ok ? ['EMAIL'] : [], fact_channels: ['EMAIL'], email: ok ? m.email : null, fact_email: m.email,
-    preferred_channel: ok ? 'EMAIL' : null, vacancy_url: m.evidence_url, attachments: auto.attachments || { documents: [], grouping: [] }, verified_on: new Date(m.confirmed_at).toISOString().slice(0, 10) };
+    preferred_channel: ok ? 'EMAIL' : null, vacancy_url: m.evidence_url, attachments: auto.attachments || { documents: [], grouping: [] }, verified_on: new Date(m.confirmed_at).toISOString().slice(0, 10), confirmed_at: ok ? m.confirmed_at : null };
 }
 // profileOk / techError: a value for all jobs, or a function of the job's CV profile id.
 function build(jobs, dups, toMatch, matches, profileOk, techError, recs = [], now = Date.now(), manual = []) {
@@ -148,8 +150,8 @@ const profileOk = pid => { const p = profiles[pid]; return !!p && p.status === '
 // Legacy single-profile field for callers (default profile first); per-record truth is profile_id + profiles.
 const profile = profiles[C.default_profile] || Object.values(profiles)[0] || null;
 const matches = new Map(m07s.flatMap(m => [...matchIndex(m)]));
-const evs = $('Parse Employer Verification').all().map(i => i.json.data).filter(Boolean), isManual = d => d.schema === 'manual-verification/v1';
-const records = build(D.jobs, r08.current.jobs, F.data.jobs, matches, profileOk, techError, evs.find(d => !isManual(d)).records, Date.now(), (evs.find(isManual) || {}).records);
+const evs = $('Parse Employer Verification').all().map(i => i.json.data).filter(Boolean), isManual = d => d.schema === 'manual-verification/v1', man = evs.find(isManual);
+const records = build(D.jobs, r08.current.jobs, F.data.jobs, matches, profileOk, techError, evs.find(d => !isManual(d)).records, Date.now(), man && [...(man.records || []), ...(man.skipped || []).map(id => ({ application_id: id, skip: true }))]);
 const queues = rank(records);
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: C.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const cap = capacity(r08.settings['Daily Application Limit'], r08.history.applied_dates, today, queues.READY_FOR_APPROVAL.length);

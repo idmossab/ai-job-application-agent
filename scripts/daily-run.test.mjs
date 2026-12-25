@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runDay, n8nSummary, STEPS } from './daily-run.mjs';
+import { runDay, n8nSummary, lastError, STEPS } from './daily-run.mjs';
 
 const T = mkdtempSync(join(tmpdir(), 'daily-')), lf = join(T, 'lf'), notes = [];
 const steps = ['services', 'discovery', 'wf13-gmail-drafts'].map(name => ({ name, cmd: ['x'], timeoutMin: 1 })).concat([{ name: 'wf15-tracking', cmd: ['x'], timeoutMin: 1, always: true }]);
@@ -51,6 +51,29 @@ try {
   assert.equal(day16(), 'done'); assert.deepEqual(did, ['wf16-email-verification']);
   key = 'APP-1@t'; assert.equal(day16(), 'ok'); assert.deepEqual(did, ['wf16-email-verification', 'wf10-review-queue', 'wf13-gmail-drafts'], 'no new discovery');
   assert.equal(day16(), 'done'); assert.equal(did.length, 1); key = 'APP-2@t'; down = true; assert.equal(day16(), 'done'); down = false; assert.equal(day16(), 'ok');
+  // Real executor: a failed name lookup in an n8n step is repeated within the same attempt. Not repeated: a third failure, a timeout, another
+  // error whose output only mentions a lookup, the Gmail draft step, plain scripts (they handle their own network errors).
+  const N = 'The DNS server returned an error, perhaps the server is offline';
+  const real = (today, code, step = { n8n: 'x' }) => { const waits = []; const status = runDay({ lf, steps: [{ name: 'real', cmd: [process.execPath, '-e', code], timeoutMin: 1, ...step }],
+    note: (t, b) => notes.push(b), wait: s => waits.push(s), today, root: T }).status; return [status, waits]; };
+  const fail = (text, code = 1) => `console.log(${JSON.stringify(text)}); process.exitCode = ${code}`, flag = JSON.stringify(join(T, 'flag'));
+  const once = `const fs = require('fs'); if (fs.existsSync(${flag})) console.log('fine'); else { fs.writeFileSync(${flag}, ''); ${fail(N)} }`;
+  assert.deepEqual(real('2027-01-01', once), ['ok', [20]]);
+  assert.match(readFileSync(join(lf, 'logs/runs/2027-01-01/real.failed.out'), 'utf8'), /DNS server/); assert.match(readFileSync(join(lf, 'logs/runs/2027-01-01/real.out'), 'utf8'), /fine/);
+  assert.deepEqual(real('2027-01-02', fail(N)), ['failed', [20, 60]]); assert.match(notes.at(-1), /DNS server returned an error/);
+  assert.deepEqual(real('2027-01-03', fail(N, 124)), ['failed', []]); assert.match(notes.at(-1), /: timed out\. Log/);
+  assert.deepEqual(real('2027-01-04', fail(N + '\nother problem')), ['failed', []]);
+  assert.deepEqual(real('2027-01-05', fail(N), { n8n: 'x', noRetry: true }), ['failed', []]); assert.deepEqual(real('2027-01-06', fail(N), {}), ['failed', []]);
+  assert.deepEqual(real('2027-01-07', 'process.kill(process.pid, "SIGKILL")'), ['failed', []]); assert.match(notes.at(-1), /killed by SIGKILL/);
+  real('2027-01-08', 'require("fs").readFileSync("/nope")', {}); assert.match(notes.at(-1), /: Error: ENOENT[^{]*'\/nope'\. Log/);
+  assert.equal(lastError('Fehler bei anna@firma.example gefunden\n    at f (a.js:1)\n}\n'), 'Fehler bei [e-mail] gefunden');
+  // The check of a finished day is repeated the same way.
+  let n = 0; const w16 = [], fin = () => runDay({ lf, steps: [{ name: 'wf16-email-verification', n8n: 'x', cmd: ['x'] }], note() {}, wait: s => w16.push(s), today: '2027-01-09', root: T, exec: () => (++n === 2 ? { ok: false, error: N } : { ok: true, stdout: '' }) }).status;
+  assert.equal(fin(), 'ok'); assert.equal(fin(), 'done'); assert.deepEqual([n, w16], [3, [20]]);
+  // Applications blocked by an interrupted draft run are never reported as a clean day.
+  runDay({ lf, steps: [{ name: 'wf13-gmail-drafts', n8n: 'x', cmd: ['x'] }], note: (t, b) => notes.push(b), today: '2027-01-10', root: T, exec: () => ({ ok: true, stdout: '{"data":{"resultData":{"runData":{"Final Summary":[{"data":{"main":[[{"json":{"counts":{"blocked":3,"blocked_submitted":0,"drafts_created":0}}}]]}}]}}}}' }) });
+  assert.match(notes.at(-1), /3 application\(s\) blocked/); assert.match(readFileSync(join(lf, 'logs/daily-2027-01-10.log'), 'utf8'), /WARN wf13.*3 application/);
+  assert.ok(STEPS.find(s => s.name === 'wf13-gmail-drafts').noRetry);
   // Production step list: drafts after the document checks, tracking always, n8n through the CLI on its own broker port, no send step.
   const names = STEPS.map(s => s.name);
   assert.ok(names.indexOf('wf14-document-review') < names.indexOf('wf12-delivery') && names.indexOf('wf12-delivery') < names.indexOf('wf13-gmail-drafts'));
